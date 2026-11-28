@@ -50,7 +50,7 @@ steps:
       - $$OLDPWD/.ci-tmp/cds-wheel/bin/cds up local-dagster-postgres-superset --timeout 600
 
   - name: teardown
-    image: docker:27-cli
+    image: docker:29-cli
     commands:
       - |
         stack_dir="$$PWD/.ci-tmp/cds-stack-smoke"

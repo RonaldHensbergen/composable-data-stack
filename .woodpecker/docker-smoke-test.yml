@@ -21,7 +21,7 @@ volumes:
 
 steps:
   - name: build-images
-    image: docker:27-cli
+    image: docker:29-cli
     commands:
       - |
         for dockerfile in $$(find . -name "Dockerfile*" -type f); do
@@ -59,7 +59,7 @@ steps:
     failure: ignore
 
   - name: cleanup
-    image: docker:27-cli
+    image: docker:29-cli
     commands:
       - |
         if [ -f docker-compose.yml ]; then
