@@ -63,14 +63,14 @@ steps:
       - echo "$$PWD/.ci-tmp/bin" >> /etc/profile.d/ci-path.sh 2>/dev/null || true
 
   - name: build-images
-    image: docker:27-cli
+    image: docker:29-cli
     environment: *cds_env
     commands:
       - export PATH="$$PWD/.ci-tmp/bin:$$PATH"
       - make k3d-build
 
   - name: k3d-e2e
-    image: docker:27-cli
+    image: docker:29-cli
     environment:
       <<: *cds_env
       CDS_CLUSTER: cds-k8s-e2e-ci
@@ -81,7 +81,7 @@ steps:
       - make k3d-e2e
 
   - name: diagnostics
-    image: docker:27-cli
+    image: docker:29-cli
     environment:
       <<: *cds_env
       CDS_CLUSTER: cds-k8s-e2e-ci
@@ -105,7 +105,7 @@ steps:
     failure: ignore
 
   - name: teardown
-    image: docker:27-cli
+    image: docker:29-cli
     environment:
       <<: *cds_env
       CDS_CLUSTER: cds-k8s-e2e-ci
