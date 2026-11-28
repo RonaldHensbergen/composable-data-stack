@@ -36,8 +36,11 @@ variables:
     CDS_SUPERSET_DB_PASSWORD: superset_testpass
     CDS_SUPERSET_DB_USER: superset
     CDS_SUPERSET_SECRET_KEY: ci-only-superset-secret-key
-  - K3D_VERSION: v5.9.0
-  - K3D_LINUX_AMD64_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
+    # k3d pin; referenced as $$K3D_* at runtime — single-dollar curly refs
+    # would be emptied by envsubst (user variables are not envsubst-visible,
+    # verified with a probe pipeline: only CI_* and matrix axes are)
+    K3D_VERSION: v5.9.0
+    K3D_LINUX_AMD64_SHA256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0
 
 steps:
   - name: setup-tools
@@ -46,8 +49,8 @@ steps:
     commands:
       # k3d (checksum-verified) + helm v4.3.0 + kubectl
       - mkdir -p .ci-tmp/bin
-      - curl --fail --silent --show-error --location --output .ci-tmp/bin/k3d "https://github.com/k3d-io/k3d/releases/download/${K3D_VERSION}/k3d-linux-amd64"
-      - echo "${K3D_LINUX_AMD64_SHA256}  .ci-tmp/bin/k3d" | sha256sum --check -
+      - curl --fail --silent --show-error --location --output .ci-tmp/bin/k3d "https://github.com/k3d-io/k3d/releases/download/$$K3D_VERSION/k3d-linux-amd64"
+      - echo "$$K3D_LINUX_AMD64_SHA256  .ci-tmp/bin/k3d" | sha256sum --check -
       - chmod +x .ci-tmp/bin/k3d
       - curl -fsSL https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz | tar -xz --strip-components=1 -C .ci-tmp/bin linux-amd64/helm
       - curl -fsSL -o .ci-tmp/bin/kubectl "https://dl.k8s.io/release/v1.33.0/bin/linux/amd64/kubectl" && chmod +x .ci-tmp/bin/kubectl
