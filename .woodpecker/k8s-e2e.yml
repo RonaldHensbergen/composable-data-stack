@@ -83,6 +83,12 @@ steps:
       CDS_CLUSTER: cds-k8s-e2e-ci
       CDS_E2E_KEEP_CLUSTER: "1"
     commands:
+      # docker CLI + compose plugin for the host socket (needed in the step
+      # itself to launch the --network host sibling below)
+      - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
+      - mkdir -p /usr/local/lib/docker/cli-plugins
+      - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+      - chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
       # e2e.sh probes http://127.0.0.1:<k3d-exposed port>, only reachable from
       # host-network containers (step-level network_mode is trust-gated), so
       # run `make k3d-e2e` in a --network host sibling via the docker socket.
