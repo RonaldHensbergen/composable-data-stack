@@ -191,6 +191,11 @@ script, mention it explicitly to Ronald — on repetition it becomes a helper in
 
 ## GitHub Workflow
 
+- **Codeberg is bot-only for agents.** Human issues and PRs are managed on the
+  GitHub mirror; on Codeberg, agents only handle bot-created issues/PRs (e.g.
+  Renovate). If a human opens an issue or PR on Codeberg, cross-link it to the
+  GitHub mirror (or file the canonical one there) instead of discussing or
+  acting on it on Codeberg.
 - **Issues must always be labeled appropriately.** When creating a GitHub
   issue, pick from the repo's existing labels (`bug`, `enhancement`,
   `documentation`, `question`, `refactor`, an `area:*` label such as
