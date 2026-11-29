@@ -94,6 +94,27 @@ Forgejo projects API) in a follow-up.
   self-hosted agent with `WOODPECKER_AGENT_LABELS=docker=true` and enable the
   repo's **Trusted → Volumes** setting (see <https://docs.codeberg.org/ci/agents/>).
 
+### Host janitor (leftover cleanup on `docker=true` agent hosts)
+
+Killed or cancelled pipelines skip their in-pipeline cleanup steps, so on a
+self-hosted agent host stopped Woodpecker step containers (label `wp_uuid`),
+stopped compose proof stacks (label `com.docker.compose.project`), their
+`wp_*_default` workspace volumes, stale `/woodpecker/w/<volume>` symlinks,
+dangling images and old build cache accumulate after jobs finish.
+`scripts/ci/wp-janitor.sh` reaps them. It is **dry-run by default** (`--apply`
+executes) and never touches running containers, the `wp-agent` container,
+volumes referenced by any container, or anything younger than `--grace`
+(default 60 minutes). Install it on every `docker=true` agent host, e.g.:
+
+```cron
+17 * * * * root /usr/local/sbin/wp-janitor.sh --apply --grace 60m --link-dir /woodpecker/w >> /var/log/wp-janitor.log 2>&1
+```
+
+(copy the script from a repo checkout to `/usr/local/sbin/` first; `--link-dir`
+coordinates with the per-workflow workspace-link watcher of #1362 and reaps
+symlinks whose volume is already gone). Covered by `tests/test_wp_janitor.py`
+against a stubbed docker CLI.
+
 ## Secrets / variables to configure
 
 Forgejo repo secrets (Settings → Actions → Secrets) — actually **none** needed:
