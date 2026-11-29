@@ -106,7 +106,7 @@ steps:
         chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
         # buildx plugin: without it `docker build` falls back to the legacy
         # builder, which rejects COPY --chmod in images/dagster
-        curl -fsSL -o /usr/local/libexec/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.20.1/docker-buildx-linux-amd64
+        curl -fsSL -o /usr/local/libexec/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.26.1/buildx-v0.26.1.linux-amd64
         chmod +x /usr/local/libexec/docker/cli-plugins/docker-buildx
         export DOCKER_BUILDKIT=1
         export PATH="$$PWD/.ci-tmp/bin:$$PATH"
