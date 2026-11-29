@@ -133,6 +133,7 @@ also_copy = [
   ".markdownlintignore",
   ".pre-commit-config.yaml",
   ".trivyignore",
+  ".woodpecker/",
   ".yamllint.yml",
   "assets/",
   "certs/",

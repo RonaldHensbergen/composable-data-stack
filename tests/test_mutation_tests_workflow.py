@@ -16,15 +16,14 @@ _WORKFLOW_PATH = _REPO_ROOT / ".github" / "workflows" / "mutation-tests.yml"
 
 _MUTMUT_AVAILABLE = importlib.util.find_spec("mutmut") is not None
 
-# The torn mutants/*.meta tolerance (boxed/mutmut#630) exists only in this
-# pinned git commit — installed ad hoc by `make test-mutation` and
-# .github/workflows/mutation-tests.yml — or in a future PyPI release that
-# ships it. mutmut is in no dependency extra, so a dev machine with a PyPI
-# mutmut (3.8.1, which crashes with json.JSONDecodeError on an unparseable
-# mutants/*.meta) installed must not turn an otherwise green suite red (#1240).
-_MUTMUT_TORN_META_PIN = (
-    "git+https://github.com/boxed/mutmut@6837b3c3ab0cfa4f5488f68adbd1bb26f68b8eb8"
-)
+# The torn mutants/*.meta tolerance (boxed/mutmut#630) ships in mutmut 3.9.0,
+# the first PyPI release > 3.8.1 (2026-11-28) — installed ad hoc as
+# "mutmut==3.9.0" by `make test-mutation`, .github/workflows/mutation-tests.yml
+# and .woodpecker/mutation-tests.yml. mutmut is in no dependency extra, so a
+# dev machine with an older PyPI mutmut (3.8.1, which crashes with
+# json.JSONDecodeError on an unparseable mutants/*.meta) installed must not
+# turn an otherwise green suite red (#1240).
+_MUTMUT_PIN = "mutmut==3.9.0"
 
 
 def _installed_mutmut_version() -> str | None:
@@ -75,8 +74,8 @@ def _installed_mutmut_tolerates_torn_meta() -> bool:
 _MUTMUT_VERSION = _installed_mutmut_version()
 _SKIP_WITHOUT_TORN_META_FIX = unittest.skipIf(
     _MUTMUT_AVAILABLE and not _installed_mutmut_tolerates_torn_meta(),
-    "requires mutmut with the torn-.meta fix (boxed/mutmut#630): "
-    f"pip install 'mutmut @ {_MUTMUT_TORN_META_PIN}' or uninstall mutmut; "
+    "requires mutmut with the torn-.meta fix (boxed/mutmut#630, mutmut>=3.9.0): "
+    f"pip install '{_MUTMUT_PIN}' or uninstall mutmut; "
     f"the installed mutmut {_MUTMUT_VERSION or '(unknown version)'} lacks it (#1240)",
 )
 
@@ -91,8 +90,9 @@ _VALID_META = {
 }
 
 # Emulation of the mutmut subcommands the export step calls, mirroring the
-# boxed/mutmut#630 behaviour (merged 2026-11-07; the workflow and Makefile pin
-# that commit via git): SourceFileMutationData.load() catches
+# boxed/mutmut#630 behaviour (merged 2026-11-07; the workflow, the Woodpecker
+# pipeline and the Makefile pin it via "mutmut==3.9.0" on PyPI):
+# SourceFileMutationData.load() catches
 # json.JSONDecodeError alongside FileNotFoundError, so export-cicd-stats
 # tolerates an unparseable mutants/*.meta instead of crashing with it
 # (#1175/#1193). badge still exits 2 when mutants/mutmut-cicd-stats.json is
@@ -190,20 +190,25 @@ class MutationTestsWorkflowTest(unittest.TestCase):
         self.assertIn("$rc -ne 124", run)
 
     def test_mutmut_pin_carries_the_torn_meta_cache_fix(self) -> None:
-        # The ad hoc pin (here and in the Makefile test-mutation target) must
-        # not stay on mutmut 3.8.1, whose load() only catches FileNotFoundError
-        # and crashes on a torn mutants/*.meta (#1175). It points at the
-        # boxed/mutmut#630 commit until a release > 3.8.1 ships on PyPI, at
-        # which point this pin flips to "mutmut==<release>" (#1193).
+        # The ad hoc pin must not stay on mutmut 3.8.1, whose load() only
+        # catches FileNotFoundError and crashes on a torn mutants/*.meta
+        # (#1175). mutmut 3.9.0 — the first PyPI release > 3.8.1, shipping
+        # the boxed/mutmut#630 fix — is out since 2026-11-28, so every pin
+        # site (GitHub workflow, Woodpecker pipeline, Makefile test-mutation
+        # target) now pins "mutmut==3.9.0", not the old git ref (#1193, #1203).
         run = self._step("Install dependencies")["run"]
         self.assertNotIn("mutmut==3.8.1", run)
-        self.assertIn(
-            "mutmut @ git+https://github.com/boxed/mutmut@6837b3c3ab0cfa4f5488f68adbd1bb26f68b8eb8",
-            run,
+        self.assertNotIn("git+https://github.com/boxed/mutmut", run)
+        self.assertIn(_MUTMUT_PIN, run)
+        woodpecker = (_REPO_ROOT / ".woodpecker" / "mutation-tests.yml").read_text(
+            encoding="utf-8"
         )
+        self.assertNotIn("git+https://github.com/boxed/mutmut", woodpecker)
+        self.assertIn(_MUTMUT_PIN, woodpecker)
         makefile = (_REPO_ROOT / "Makefile").read_text(encoding="utf-8")
         self.assertNotIn("mutmut==3.8.1", makefile)
-        self.assertIn("boxed/mutmut@6837b3c3ab0cfa4f5488f68adbd1bb26f68b8eb8", makefile)
+        self.assertNotIn("git+https://github.com/boxed/mutmut", makefile)
+        self.assertIn(_MUTMUT_PIN, makefile)
 
     def test_export_step_has_no_meta_cache_sanitizer(self) -> None:
         # boxed/mutmut#630 (merged) makes mutmut's load() treat an unparseable

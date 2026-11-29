@@ -46,12 +46,12 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          # mutmut is pinned ad hoc here (and in the Makefile test-mutation
-          # target), not in uv.lock. The git pin points at the boxed/mutmut
-          # main commit shipping the torn-.meta fix (boxed/mutmut#630, merged
-          # 2026-11-07); flip it to "mutmut==<release>" once a mutmut release
-          # > 3.8.1 is on PyPI (#1193).
-          pip install -e ".[test]" "mutmut @ git+https://github.com/boxed/mutmut@6837b3c3ab0cfa4f5488f68adbd1bb26f68b8eb8" pytest
+          # mutmut is pinned ad hoc (here, in .woodpecker/mutation-tests.yml
+          # and in the Makefile test-mutation target), not in uv.lock. Pinned
+          # to mutmut 3.9.0, the first PyPI
+          # release > 3.8.1 (2026-11-28) shipping the torn-.meta fix
+          # (boxed/mutmut#630, merged 2026-11-07) (#1193, #1203).
+          pip install -e ".[test]" "mutmut==3.9.0" pytest
 
       - name: Run kill matrix
         run: |
