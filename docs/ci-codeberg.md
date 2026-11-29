@@ -170,9 +170,24 @@ release-tag-reminder `43 8 * * *`, version-bump `0 9 * * 1`.
     metacharacters must not appear literally in comments. `ci.yml` also sets a
     full clone (`clone.git.settings.depth: 0`, `partial: false`) because
     Woodpecker's default depth-1 partial clone breaks
-    `check_agent_policy.py`'s `git log origin/main..HEAD`.
+    `check_agent_policy.py`'s `git log origin/main..HEAD`. Variable
+    visibility (verified with a probe pipeline on ci.codeberg.org): only
+    `CI_*` built-ins and `matrix:` axes are substituted by envsubst in
+    single-`$` form (`${VAR}`); user-defined variables — root `variables:`
+    entries and step `environment:` entries — are **not** envsubst-visible
+    (single-`$` refs are silently emptied) and are only injected into the
+    step's runtime env, so they must be referenced as `$$VAR`. Root
+    `variables:` is the anchor-definition area (consumed via
+    `environment: *anchor`, see `ci.yml`); plain root entries are not
+    injected anywhere at runtime.
 12. The three Docker-needing pipelines (`docker-smoke-test`, `k8s-e2e`,
     `mvp-proof-runtime`) exclude `pull_request` until the self-hosted
     `docker=true` agent and the Trusted > Volumes setting exist: without the
     agent they would pend forever and keep every PR head status non-terminal.
     Re-add `pull_request` to their `when` blocks once the agent is registered.
+13. **GitHub is bot-only; Codeberg is canonical for humans.** Human issues and
+    PRs are handled on Codeberg. On GitHub, agents only handle issues/PRs not
+    authored by `RonaldHensbergen` (bot-created: the agent itself,
+    Renovate/Dependabot); anything under his name is cross-linked to Codeberg
+    instead of being discussed there. Applies to newly created items —
+    existing GitHub issues/PRs predate the convention and stay put.

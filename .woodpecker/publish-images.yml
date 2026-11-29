@@ -54,16 +54,18 @@ matrix:
       IMAGE_VARIANT: ""
       IMAGE_DOCKERFILE: images/restic/Dockerfile
 
-variables:
-  - REGISTRY: codeberg.org
-  # login user for the codeberg.org registry (owner of the codeberg_token PAT)
-  - REGISTRY_USER: RonaldHensbergen
-  - DOCKERHUB_REPO_PREFIX: docker.io/$${DOCKERHUB_USERNAME}
-
 steps:
   - name: publish-codeberg
     image: quay.io/buildah/stable
     environment:
+      # Step-level environment (not a root `variables:` list): Woodpecker only
+      # injects step `environment` entries into the step's runtime env, so the
+      # `$$REGISTRY_USER` / `$$REGISTRY` shell references below resolve. Root
+      # `variables:` entries are only visible to envsubst, which would leave
+      # `$$REGISTRY_USER` unbound under `set -u` (pipeline 39 failure).
+      REGISTRY: codeberg.org
+      # login user for the codeberg.org registry (owner of the codeberg_token PAT)
+      REGISTRY_USER: RonaldHensbergen
       REGISTRY_TOKEN:
         from_secret: codeberg_token
       COSIGN_PRIVATE_KEY:
@@ -81,7 +83,7 @@ steps:
         command -v jq >/dev/null || dnf install -y -q jq
 
         owner="$$(echo "${CI_REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
-        ref="${REGISTRY}/$${owner}/cds-${IMAGE_NAME}"
+        ref="$$REGISTRY/$${owner}/cds-${IMAGE_NAME}"
         variant="${IMAGE_VARIANT}"; prefix=""
         if [ -n "$$variant" ] && [ "$$variant" != "base" ]; then prefix="$${variant}-"; fi
         sha12="${CI_COMMIT_SHA:0:12}"
@@ -99,7 +101,7 @@ steps:
           extra_tags="-t $$ref:alpine-sha-$${sha12} -t $$ref:alpine-latest"
         fi
 
-        buildah login -u "$$REGISTRY_USER" -p "$$REGISTRY_TOKEN" "$REGISTRY"
+        buildah login -u "$$REGISTRY_USER" -p "$$REGISTRY_TOKEN" "$$REGISTRY"
         # build all tags; the cds/<name>:scan tag stays local and is only used
         # for the pre-push vulnerability gate via a docker-archive export
         buildah bud --storage-driver vfs --isolation chroot -f "$$dockerfile" \
