@@ -51,14 +51,29 @@ steps:
       - docker info
       - python -m pip install --quiet --upgrade pip
       - pip install --quiet .
-      - mkdir -p mvp-artifacts
-      # capture the log but propagate the unittest exit code (a bare `| tee`
-      # would mask failures with tee's exit code under /bin/sh)
+      - mkdir -p mvp-artifacts .ci-tmp
+      # The smoke test probes http://127.0.0.1:<published host port>, only
+      # reachable from host-network containers (step-level network_mode is
+      # trust-gated), so run it in a --network host sibling via the docker
+      # socket. Capture the log but propagate the unittest exit code (a bare
+      # `| tee` would mask failures with tee's exit code under /bin/sh).
       - |
-        python -m unittest tests.test_compose_runtime_smoke -v > mvp-artifacts/runtime-proof.log 2>&1
-        rc=$?
+        cat > .ci-tmp/run-proof.sh <<'EOS'
+        #!/bin/sh
+        set -e
+        curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
+        mkdir -p /usr/local/lib/docker/cli-plugins
+        curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+        chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+        pip install --quiet .
+        python -m unittest tests.test_compose_runtime_smoke -v
+        EOS
+      - env | grep '^CDS_' > .ci-tmp/cds.env || true
+      - |
+        docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$$PWD:$$PWD" -w "$$PWD" --env-file .ci-tmp/cds.env python:3.14-bookworm sh .ci-tmp/run-proof.sh > mvp-artifacts/runtime-proof.log 2>&1
+        rc=$$?
         cat mvp-artifacts/runtime-proof.log
-        exit $rc
+        exit $$rc
 
   - name: failure-diagnostics
     image: python:3.14-bookworm
