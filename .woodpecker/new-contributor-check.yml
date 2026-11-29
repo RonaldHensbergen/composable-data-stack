@@ -1,0 +1,78 @@
+# New Contributor Check — Woodpecker port of .forgejo/workflows/new-contributor-check.yml
+# (kept dormant while hosted Forgejo Actions is disabled for this repo, #1357).
+#
+# Labels PRs opened by first-time contributors with `new-contributor` and
+# posts a review-checklist comment (once, marker-guarded). On GitHub this ran
+# on `pull_request: opened`; Woodpecker has no PR webhook with secret access,
+# so it runs as a sweep: cron `new-contributor-check-sweep` (*/30 * * * *,
+# register at ci.codeberg.org) over PRs opened in the last 2 hours, plus
+# manual. Secrets are only used on cron/manual, never on pull_request.
+
+when:
+  - event: cron
+    cron: new-contributor-check-sweep
+  - event: manual
+
+steps:
+  - name: setup-fj
+    image: python:3.14-bookworm
+    environment:
+      FORGEJO_TOKEN:
+        from_secret: codeberg_token
+    commands:
+      - bash .forgejo/lib/setup-fj.sh
+
+  - name: check-and-label
+    image: python:3.14-bookworm
+    environment:
+      FORGEJO_TOKEN:
+        from_secret: codeberg_token
+      FORGEJO_API_URL: https://codeberg.org/api/v1
+      FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
+    commands:
+      - |
+        bash -s <<'SH'
+        set -e
+        . .forgejo/lib/api.sh
+        cutoff="$$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)"
+        prs="$$(fj_get "repos/$$FORGEJO_REPOSITORY/pulls?state=open&limit=50" \
+          | jq -r --arg c "$$cutoff" '[.[] | select(.created_at >= $$c)] | .[].number')"
+        [ -z "$$prs" ] && { echo "No recently opened PRs to check."; exit 0; }
+
+        for pr in $$prs; do
+          author="$$(fj_get "repos/$$FORGEJO_REPOSITORY/pulls/$$pr" | jq -r '.user.login')"
+          # Collaborator/member/owner -> not new. Otherwise: any previously
+          # merged PR by this author in this repo -> not new.
+          if curl -sS -o /dev/null -w '%{http_code}' \
+              -H "Authorization: token $$FORGEJO_TOKEN" \
+              "$$FORGEJO_API_URL/repos/$$FORGEJO_REPOSITORY/collaborators/$$author" | grep -q '^20'; then
+            continue
+          fi
+          merged="$$(fj_get "repos/$$FORGEJO_REPOSITORY/pulls?state=closed&limit=50" \
+            | jq --arg a "$$author" '[.[] | select(.user.login == $$a and .merged == true)] | length')"
+          [ "$$merged" -gt 0 ] && continue
+
+          echo "PR #$$pr by first-time contributor @$$author"
+          ensure_label "new-contributor" "0e8a16" \
+            "PR opened by a first-time contributor to this repository"
+          fj pr -R origin edit "$$pr" labels --add "new-contributor"
+
+          marker="<!-- new-contributor-check -->"
+          already="$$(fj_get "repos/$$FORGEJO_REPOSITORY/issues/$$pr/comments?limit=100" \
+            | jq --arg m "$$marker" '[.[] | select(.body | startswith($$m))] | length')"
+          [ "$$already" != "0" ] && continue
+
+          body="$$marker
+        👋 This PR was opened by a first-time contributor to this repository (author_association: first-time).
+
+        This is not a judgment on the change itself -- just a reminder for reviewers to apply extra scrutiny before merging, since there's no prior contribution history to calibrate trust against:
+
+        - [ ] Confirm the PR description accurately reflects what the diff does (mismatches between claimed and actual behavior, e.g. stale CI status claims, can indicate the description was generated without re-checking).
+        - [ ] Verify commit(s) look like an iterative human/AI-assisted process, not an unexplained wholesale diff.
+        - [ ] Re-run or check CI/security-scan results directly rather than relying on the PR body's claims about test coverage.
+        - [ ] Review any added dependencies, secrets handling, or CI/workflow changes with extra care -- these are common vectors for supply-chain issues.
+
+        This comment is informational only and does not block merging."
+          fj pr -R origin comment "$$pr" "$$body"
+        done
+        SH

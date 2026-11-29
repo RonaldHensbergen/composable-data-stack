@@ -1,0 +1,54 @@
+# Auto-merge Green PRs — Woodpecker port of .forgejo/workflows/auto-merge.yml
+# (kept dormant while hosted Forgejo Actions is disabled for this repo, #1357).
+#
+# "Let green merge itself", scoped: a PR labeled `automerge` whose head
+# pipeline succeeded is merged (squash, delete branch). Forgejo has no
+# auto-merge queue and Woodpecker has no workflow_run event, so this runs as
+# a cron sweep: every open non-fork PR labeled `automerge` is considered, and
+# merge_pr_if_green (.forgejo/lib/api.sh) only merges when the head SHA's
+# combined commit status is `success`. Register the cron name in the repo
+# settings at ci.codeberg.org (Settings → Cron): `auto-merge-sweep` every
+# 15 minutes. Secrets are allowed on cron/manual, never on pull_request.
+
+when:
+  - event: cron
+    cron: auto-merge-sweep
+  - event: manual
+
+steps:
+  # Installs fj and writes its keys.json into the shared workspace (.ci-fj/).
+  - name: setup-fj
+    image: python:3.14-bookworm
+    environment:
+      FORGEJO_TOKEN:
+        from_secret: codeberg_token
+    commands:
+      - bash .forgejo/lib/setup-fj.sh
+
+  - name: merge-green-labeled-prs
+    image: python:3.14-bookworm
+    environment:
+      FORGEJO_TOKEN:
+        from_secret: codeberg_token
+      FORGEJO_API_URL: https://codeberg.org/api/v1
+      FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
+    commands:
+      - |
+        bash -s <<'SH'
+        set -e
+        . .forgejo/lib/api.sh
+        ensure_label automerge "0e8a16" \
+          "Green PRs with this label auto-merge once CI passes and review rules allow it"
+        # Trust gate: only non-fork PRs labeled 'automerge' are eligible;
+        # merge_pr_if_green still only merges when the head status is green.
+        prs="$$(open_labeled_prs automerge)"
+        if [ -z "$$prs" ]; then
+          echo "No open non-fork PR labeled 'automerge' to act on."
+          exit 0
+        fi
+        for pr in $$prs; do
+          echo "Merging #$$pr (head pipeline green)"
+          merge_pr_if_green "$$pr" \
+            || echo "Could not merge #$$pr yet (checks pending or branch protection); leaving it open for the normal path."
+        done
+        SH

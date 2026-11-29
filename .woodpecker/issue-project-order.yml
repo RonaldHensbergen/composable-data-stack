@@ -1,0 +1,85 @@
+# Issue Project Order — Woodpecker port of .forgejo/workflows/issue-project-order.yml
+# (kept dormant while hosted Forgejo Actions is disabled for this repo, #1357).
+#
+# Assigns an Order value to roadmap issues that don't have one yet. On GitHub
+# this ran on `issues: opened`; Woodpecker has no issue events, so it runs as
+# a sweep: cron `issue-project-order-sweep` (*/20 * * * *, register at
+# ci.codeberg.org) plus manual. The assign is idempotent — issues that already
+# have an `order:` label are skipped — so re-runs are safe.
+#
+# The roadmap project is label-backed on Codeberg (`roadmap-project`,
+# `order:<n>`, `status:<value>`; see .forgejo/lib/api.sh), so
+# scripts/assign_project_order.py works unmodified against the synthesized
+# items.json. Priority bands: fix 1000+, milestone 1100+, security 1200+,
+# priority:high 1300+, priority:medium 1400+, rest 1500+.
+
+when:
+  - event: cron
+    cron: issue-project-order-sweep
+  - event: manual
+
+steps:
+  - name: setup-fj
+    image: python:3.14-bookworm
+    environment:
+      FORGEJO_TOKEN:
+        from_secret: codeberg_token
+    commands:
+      - bash .forgejo/lib/setup-fj.sh
+
+  - name: assign-order
+    image: python:3.14-bookworm
+    environment:
+      FORGEJO_TOKEN:
+        from_secret: codeberg_token
+      FORGEJO_API_URL: https://codeberg.org/api/v1
+      FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
+    commands:
+      - pip install --quiet --upgrade pip
+      - pip install --quiet -e ".[dev]"
+      - mkdir -p .ci-tmp
+      - |
+        bash -s <<'SH'
+        set -e
+        . .forgejo/lib/api.sh
+        project_items_json > .ci-tmp/items.json
+
+        # Candidate issues: open, non-bot author, no `order:` label yet (paginated).
+        page=1
+        : > .ci-tmp/candidates.txt
+        while :; do
+          batch="$$(fj_get "repos/$$FORGEJO_REPOSITORY/issues?state=open&type=issues&limit=50&page=$$page")"
+          count="$$(printf '%s' "$$batch" | jq 'length')"
+          [ "$$count" -eq 0 ] && break
+          printf '%s' "$$batch" | jq -r \
+            '[.[] | select((.user.type // "User") != "Bot") | select([.labels[].name] | any(startswith("order:")) | not)] | .[].number' \
+            >> .ci-tmp/candidates.txt
+          [ "$$count" -lt 50 ] && break
+          page=$$((page + 1))
+        done
+
+        while read -r number; do
+          [ -z "$$number" ] && continue
+          fj_get "repos/$$FORGEJO_REPOSITORY/issues/$$number" > .ci-tmp/issue.json
+
+          existing_order="$$(jq -r --argjson n "$$number" \
+            '[.items[] | select((.content.number // 0) == $$n and (.content.type // "") == "Issue") | .order // empty] | first // ""' \
+            < .ci-tmp/items.json)"
+          if [ -n "$$existing_order" ]; then
+            echo "Issue #$$number already has Order=$$existing_order; leaving existing items untouched."
+            continue
+          fi
+
+          if ! jq -e --argjson n "$$number" \
+            '.items[] | select((.content.number // 0) == $$n and (.content.type // "") == "Issue")' \
+            < .ci-tmp/items.json > /dev/null; then
+            project_add "$$number"
+            project_set_field "$$number" Status Todo
+            echo "Added issue #$$number to the roadmap project with Status=Todo."
+          fi
+
+          next="$$(python3 scripts/assign_project_order.py .ci-tmp/issue.json .ci-tmp/items.json)"
+          project_set_field "$$number" Order "$$next"
+          echo "Assigned Order=$$next to issue #$$number."
+        done < .ci-tmp/candidates.txt
+        SH

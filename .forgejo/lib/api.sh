@@ -17,6 +17,9 @@
 export FORGEJO_API_URL="${FORGEJO_API_URL:-https://codeberg.org/api/v1}"
 export FJ_FALLBACK_HOST="${FJ_FALLBACK_HOST:-https://codeberg.org}"
 export XDG_DATA_HOME="${XDG_DATA_HOME:-$PWD/.ci-fj}"
+# fj and jq installed into the workspace by setup-fj (Woodpecker steps do not
+# share /usr/local/bin across containers, only the workspace).
+export PATH="$XDG_DATA_HOME/bin:$PATH"
 
 fj_api() { # METHOD PATH [JSON_DATA] -> body on stdout; fails on HTTP error
   # POSIX sh compatible (sourced by Woodpecker's /bin/sh): no arrays, so the
@@ -87,10 +90,13 @@ head_status() {
 
 # open_labeled_prs LABEL [HEAD_SHA] -> numbers of open, non-fork PRs with LABEL
 # (optionally at HEAD_SHA); non-fork means head repo == base repo.
+# The label filter is client-side: Forgejo's pulls endpoint does not support
+# the `labels` query param (it returns HTTP 500), unlike the issues endpoint.
 open_labeled_prs() {
-  fj_get "repos/$FORGEJO_REPOSITORY/pulls?state=open&labels=$1&limit=100" \
-    | jq -r --arg h "${2:-}" --arg repo "$FORGEJO_REPOSITORY" \
-      '.[] | select((.head.repo.full_name // $repo) == $repo)
+  fj_get "repos/$FORGEJO_REPOSITORY/pulls?state=open&limit=100" \
+    | jq -r --arg l "$1" --arg h "${2:-}" --arg repo "$FORGEJO_REPOSITORY" \
+      '.[] | select([.labels[].name] | index($l) != null)
+            | select((.head.repo.full_name // $repo) == $repo)
             | select($h == "" or .head.sha == $h) | .number'
 }
 

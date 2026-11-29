@@ -17,16 +17,24 @@ Codeberg offers:
 | `trivyignore-audit.yml` | `.woodpecker/trivyignore-audit.yml` | Woodpecker | trivy remote scans of 14 fixture images |
 | `mutation-tests.yml` | `.woodpecker/mutation-tests.yml` | Woodpecker | weekly full matrix exceeds hosted Forgejo runner caps |
 | `release.yml` / `pypi.yml` / `testpypi.yml` | `.woodpecker/release.yml` / `pypi.yml` / `testpypi.yml` | Woodpecker | tag-triggered; Forgejo release via REST, PyPI via token |
-| `auto-merge.yml` | `.forgejo/workflows/auto-merge.yml` | Forgejo Actions, `codeberg-tiny` | `workflow_run` unsupported → `pull_request` + 15-min cron sweep; merge only when head status is green |
-| `new-contributor-check.yml` | `.forgejo/workflows/new-contributor-check.yml` | Forgejo Actions, `codeberg-tiny` | `pull_request_target` supported; `author_association` derived via API |
-| `branch-hygiene.yml` | `.forgejo/workflows/branch-hygiene.yml` | Forgejo Actions, `codeberg-tiny` | schedule + fj/REST helpers |
-| `contract-coverage.yml` | `.forgejo/workflows/contract-coverage.yml` | Forgejo Actions, `codeberg-tiny` | pure python + fj/REST helpers |
-| `roadmap-freshness.yml` | `.forgejo/workflows/roadmap-freshness.yml` | Forgejo Actions, `codeberg-small` | many API calls; script reads the Forgejo REST API when `FORGEJO_API_URL` is set |
-| `issue-project-order.yml` | `.forgejo/workflows/issue-project-order.yml` | Forgejo Actions, `codeberg-tiny` | Projects v2 → label-backed (see below) |
-| `release-tag-reminder.yml` | `.forgejo/workflows/release-tag-reminder.yml` | Forgejo Actions, `codeberg-medium` | release-event poll capped at 8 min to fit the 10-min runner cap |
-| `version-bump.yml` | `.forgejo/workflows/version-bump.yml` | Forgejo Actions, `codeberg-small` | git-auto-semver → inline semver calc; create-pull-request → git push + `fj pr create` |
+| `auto-merge.yml` | `.woodpecker/auto-merge.yml` | Woodpecker cron `auto-merge-sweep` + manual | `workflow_run` unsupported → 15-min cron sweep; merge only when head status is green |
+| `new-contributor-check.yml` | `.woodpecker/new-contributor-check.yml` | Woodpecker cron `new-contributor-check-sweep` + manual | `author_association` derived via API |
+| `branch-hygiene.yml` | `.woodpecker/branch-hygiene.yml` | Woodpecker cron `branch-hygiene-daily` + manual | fj/REST helpers |
+| `contract-coverage.yml` | `.woodpecker/contract-coverage.yml` | Woodpecker (push/PR check + cron `contract-coverage-weekly` for drift issues) | pure python + fj/REST helpers |
+| `roadmap-freshness.yml` | `.woodpecker/roadmap-freshness.yml` | Woodpecker cron `roadmap-freshness-biweekly` + manual | script reads the Forgejo REST API when `FORGEJO_API_URL` is set |
+| `issue-project-order.yml` | `.woodpecker/issue-project-order.yml` | Woodpecker cron `issue-project-order-sweep` + manual | Projects v2 → label-backed (see below) |
+| `release-tag-reminder.yml` | `.woodpecker/release-tag-reminder.yml` | Woodpecker (push to main, `v*` tags, cron `release-tag-reminder-daily`, manual) | release-event poll only on tag events |
+| `version-bump.yml` | `.woodpecker/version-bump.yml` | Woodpecker cron `version-bump-weekly` + manual | git-auto-semver → inline semver calc; create-pull-request → git push + `fj pr create` |
 | `biweekly-issue-audit.yml` | `.forgejo/paused-workflows/` | **paused** | uses `actions/ai-inference` (GitHub Models) — no Codeberg equivalent yet |
 | `practices-audit.yml` | `.forgejo/paused-workflows/` | **paused** | same reason |
+
+The eight light automations were first ported to `.forgejo/workflows/` for
+hosted Forgejo Actions, but Codeberg disabled hosted Actions for this repo
+(pipeline volume / ToS, issue #1357), so they now run as **Woodpecker cron
+pipelines** under `.woodpecker/` (decision "option D" in #1357).
+`.forgejo/workflows/` stays in the repo dormant: Forgejo only reads it when
+the repo's Actions unit is enabled, and it documents the original GitHub
+semantics the ports preserve.
 
 `.github/workflows/` is **kept for now**: Forgejo only reads
 `.forgejo/workflows/` and Woodpecker only reads `.woodpecker/*.yml`, so the
@@ -47,7 +55,10 @@ Forgejo has no `gh` CLI and no GraphQL API, so CI uses the native
   `FORGEJO_TOKEN` / `FJ_FALLBACK_HOST` for later steps.
 - **Woodpecker**: one `setup-fj` step per pipeline runs
   `bash .forgejo/lib/setup-fj.sh`, which does the same with the
-  `codeberg_token` secret.
+  `codeberg_token` secret. Woodpecker runs every step in a fresh container
+  and only the workspace is shared, so the script also installs fj and a
+  static jq into `.ci-fj/bin/` in the workspace; `.forgejo/lib/api.sh`
+  prepends that directory to `PATH` in every later step that sources it.
 - **REST helpers**: `.forgejo/lib/api.sh` (source it in a step) provides
   `fj_get/fj_post/fj_patch`, `ensure_label`, `find_open_issue`,
   `search_open_issues`, `create_issue`, `head_status`, `open_labeled_prs`,
@@ -85,7 +96,9 @@ Forgejo projects API) in a follow-up.
 
 - **Forgejo Actions** (hosted, open alpha): labels `codeberg-tiny` (1 CPU/2 GB/2 min),
   `codeberg-small` (2/4/5 min), `codeberg-medium` (4/8/10 min), plus `-lazy`
-  variants. No Docker daemon. Repo units: enable **Actions** in repo Settings → Units.
+  variants. No Docker daemon. **Disabled for this repo** (pipeline volume /
+  ToS, issue #1357) — `.forgejo/workflows/` is dormant and the light
+  automations run as Woodpecker crons instead.
 - **Woodpecker CI** at <https://ci.codeberg.org>: request access via the
   Codeberg-e.V. requests form, then enable the repo at
   <https://ci.codeberg.org/repos/add>. Pipelines needing a Docker daemon
@@ -120,11 +133,18 @@ Woodpecker cron jobs to create in repo settings (each maps to a
 | `mutation-tests-weekly` | `5 6 * * 4` | mutation-tests |
 | `mvp-proof-weekly` | `17 3 * * 1` | mvp-proof(+runtime) |
 | `k8s-e2e-weekly` | `43 3 * * 1` | k8s-e2e |
+| `auto-merge-sweep` | `*/15 * * * *` | auto-merge |
+| `new-contributor-check-sweep` | `*/30 * * * *` | new-contributor-check |
+| `branch-hygiene-daily` | `0 8 * * *` | branch-hygiene |
+| `contract-coverage-weekly` | `41 6 * * 3` | contract-coverage (drift issue) |
+| `roadmap-freshness-biweekly` | `23 7 * * 2` | roadmap-freshness |
+| `issue-project-order-sweep` | `*/20 * * * *` | issue-project-order |
+| `release-tag-reminder-daily` | `43 8 * * *` | release-tag-reminder |
+| `version-bump-weekly` | `0 9 * * 1` | version-bump |
 
-Forgejo Actions `schedule:` crons run directly (no registration needed):
-auto-merge sweep `*/15 * * * *`, branch-hygiene `0 8 * * *`,
-contract-coverage `41 6 * * 3`, roadmap-freshness `23 7 * * 2`,
-release-tag-reminder `43 8 * * *`, version-bump `0 9 * * 1`.
+Schedules match the original GitHub/Forgejo cron times. The automation
+pipelines also accept `manual` events, so they can be triggered from the
+Woodpecker UI without waiting for the cron.
 
 ## Deliberate behavior changes / follow-ups
 
