@@ -83,15 +83,37 @@ steps:
       CDS_CLUSTER: cds-k8s-e2e-ci
       CDS_E2E_KEEP_CLUSTER: "1"
     commands:
-      # docker CLI + compose plugin for the host socket
+      # docker CLI + compose plugin for the host socket (needed in the step
+      # itself to launch the --network host sibling below)
       - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
       - mkdir -p /usr/local/lib/docker/cli-plugins
       - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
       - chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-      - apt-get update -qq && apt-get install -y -qq --no-install-recommends make
-      - export PATH="$$PWD/.ci-tmp/bin:$$PATH"
-      - docker info
-      - make k3d-e2e
+      # e2e.sh probes http://127.0.0.1:<k3d-exposed port>, only reachable from
+      # host-network containers (step-level network_mode is trust-gated), so
+      # run `make k3d-e2e` in a --network host sibling via the docker socket.
+      # The sibling re-installs make/git/docker CLI itself; k3d/kubectl/helm
+      # come from the workspace .ci-tmp/bin and the venv from setup-tools.
+      - |
+        cat > .ci-tmp/run-e2e.sh <<'EOS'
+        #!/bin/sh
+        set -e
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends make git
+        curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
+        mkdir -p /usr/local/lib/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
+        curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+        chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+        # buildx plugin: without it `docker build` falls back to the legacy
+        # builder, which rejects COPY --chmod in images/dagster
+        curl -fsSL -o /usr/local/libexec/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.26.1/buildx-v0.26.1.linux-amd64
+        chmod +x /usr/local/libexec/docker/cli-plugins/docker-buildx
+        export DOCKER_BUILDKIT=1
+        export PATH="$$PWD/.ci-tmp/bin:$$PATH"
+        make k3d-e2e
+        EOS
+      - env | grep '^CDS_' > .ci-tmp/cds.env || true
+      - docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$$PWD:$$PWD" -w "$$PWD" --env-file .ci-tmp/cds.env python:3.14-bookworm sh .ci-tmp/run-e2e.sh
 
   - name: diagnostics
     image: docker:29-cli
