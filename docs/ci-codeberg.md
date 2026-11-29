@@ -186,6 +186,8 @@ release-tag-reminder `43 8 * * *`, version-bump `0 9 * * 1`.
     agent they would pend forever and keep every PR head status non-terminal.
     Re-add `pull_request` to their `when` blocks once the agent is registered.
 13. **GitHub is bot-only; Codeberg is canonical for humans.** Human issues and
-    PRs are handled on Codeberg. On GitHub, only bot-created issues/PRs (the
-    agent's own, Renovate/Dependabot) are handled; human GitHub items are
-    cross-linked to Codeberg instead of being discussed there.
+    PRs are handled on Codeberg. On GitHub, agents only handle issues/PRs not
+    authored by `RonaldHensbergen` (bot-created: the agent itself,
+    Renovate/Dependabot); anything under his name is cross-linked to Codeberg
+    instead of being discussed there. Applies to newly created items —
+    existing GitHub issues/PRs predate the convention and stay put.
