@@ -6,6 +6,10 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/ci/wp-janitor.sh`: host janitor for self-hosted Woodpecker `docker=true` agent hosts (e.g. `hetzner-dev`), reaping what killed/cancelled pipelines leave behind — stopped `wp_uuid`-labeled step containers, stopped compose proof stacks, unreferenced `wp_*_default` workspace volumes, stale `/woodpecker/w/<volume>` symlinks, dangling images and build cache older than a grace period. Dry-run by default (`--apply` executes), never touches running containers, the `wp-agent` container, referenced volumes, or anything younger than `--grace` (default 60m); fail-soft when the docker CLI is missing so it is safe as a host cron job. Covered by `tests/test_wp_janitor.py` (stubbed docker CLI); install instructions in `docs/ci-codeberg.md` "Host janitor" (PR #1362 follow-up, issue #1374).
+
 ### Changed
 
 - The `publish-images` Woodpecker pipeline no longer keeps `REGISTRY`/`REGISTRY_USER` in a root `variables:` list: those entries are not injected into the step's runtime environment (verified with a probe pipeline: only `CI_*` and matrix axes are envsubst-visible; user variables need `$$VAR` runtime refs), so `buildah login -u "$$REGISTRY_USER"` aborted with `REGISTRY_USER: unbound variable` under `set -u` (manual pipeline 39 failed in every matrix leg). The two values now live in the step-level `environment:` map, with the script references switched to `$$` runtime form; the unused `DOCKERHUB_REPO_PREFIX` variable was dropped. The same latent single-`$` refs to the `K3D_VERSION`/`K3D_LINUX_AMD64_SHA256` root variables in `k8s-e2e.yml` were fixed the same way (issue #1374).
