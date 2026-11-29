@@ -20,10 +20,10 @@ steps:
     image: python:3.14-bookworm
     commands:
       - python -m pip install --quiet --upgrade pip
-      # mutmut is pinned ad hoc here (and in the Makefile test-mutation
-      # target), not in uv.lock. Pinned to mutmut 3.9.0, the first PyPI
-      # release > 3.8.1 (2026-11-28) shipping the torn-.meta fix
-      # (boxed/mutmut#630, merged 2026-11-07) (#1193, #1203).
+      # mutmut is pinned ad hoc (here, in .github/workflows/mutation-tests.yml
+      # and in the Makefile test-mutation target), not in uv.lock. Pinned to
+      # mutmut 3.9.0, the first PyPI release > 3.8.1 (2026-11-28) shipping
+      # the torn-.meta fix (boxed/mutmut#630, merged 2026-11-07) (#1193, #1203).
       - pip install --quiet -e ".[test]" "mutmut==3.9.0" pytest
       # Run kill matrix (PR runs time-capped at 180s, partial results accepted)
       - |
