@@ -188,7 +188,10 @@ class WpJanitorTest(unittest.TestCase):
                             '{"org.opencontainers.image.version":"3.20.1"}')
         # exited compose container, project fully stopped -> reaped
         self._add_container("c_old_compose", "exited", old, "/cds-objstore-proof-garage-1",
-                            '{"com.docker.compose.project":"cds-objstore-proof"}')
+                            '{"com.docker.compose.project":"cds-objstore-proof","com.docker.compose.project.config_files":"/woodpecker/src/codeberg.org/x/docker-compose.objstore-proof.yml"}')
+        # manually started stack on the agent host -> never touched
+        self._add_container("c_manual", "exited", old, "/mvp-postgres-1",
+                            '{"com.docker.compose.project":"mvp","com.docker.compose.project.config_files":"/home/ronalddev/cds-mvp/docker-compose.yml"}')
         # exited compose container of a project with a running member -> kept
         self._add_container("c_old_compose2", "exited", old, "/active-proj-x-1",
                             '{"com.docker.compose.project":"active-proj"}')
@@ -203,6 +206,10 @@ class WpJanitorTest(unittest.TestCase):
                          '{"com.docker.compose.project":"active-proj","com.docker.compose.volume":"data"}')
         self._add_volume("cds-objstore-proof_garage-data", old,
                          '{"com.docker.compose.project":"cds-objstore-proof","com.docker.compose.volume":"garage-data"}')
+        # legacy manual-stack volume (containers long gone): kept by default,
+        # reaped only with --include-all-compose
+        self._add_volume("mvp_data", old,
+                         '{"com.docker.compose.project":"mvp","com.docker.compose.volume":"data"}')
         # dangling images
         (self.state / "images.dangling").write_text("sha256:aaa\nsha256:bbb\n")
         # workspace links: one stale (volume gone, old), one fresh, one live
@@ -241,6 +248,7 @@ class WpJanitorTest(unittest.TestCase):
         self.assertIn("[dry-run] would rm link", out)
         # nothing young/running/agent-related
         for kept in ("c_young_wp", "c_running_wp", "wp-agent", "c_old_compose2",
+                     "c_manual", "mvp_data",
                      "wp_busy_default", "wp_young_default", "woodpecker-agent-config",
                      "active-proj_data"):
             self.assertNotIn(f"would rm {kept}", out)
@@ -258,14 +266,14 @@ class WpJanitorTest(unittest.TestCase):
         # reaped: old exited wp container, old exited compose container (project stopped)
         self.assertIn("rm c_old_wp", calls)
         self.assertIn("rm c_old_compose", calls)
-        # kept: young wp, running wp, agent, compose of active project
-        for kept in ("c_young_wp", "c_running_wp", "wp-agent", "c_old_compose2", "c_running_compose2"):
+        # kept: young wp, running wp, agent, compose of active project, manual stack
+        for kept in ("c_young_wp", "c_running_wp", "wp-agent", "c_old_compose2", "c_running_compose2", "c_manual"):
             self.assertNotIn(f"rm {kept}", calls)
         # volumes: unreferenced+old wp volume reaped; referenced/young/agent-config kept
         self.assertIn("volume rm wp_old_default", calls)
         # compose volume of the stopped project is unreferenced after rm -> reaped
         self.assertIn("volume rm cds-objstore-proof_garage-data", calls)
-        for kept in ("wp_busy_default", "wp_young_default", "woodpecker-agent-config", "active-proj_data"):
+        for kept in ("wp_busy_default", "wp_young_default", "woodpecker-agent-config", "active-proj_data", "mvp_data"):
             self.assertNotIn(f"volume rm {kept}", calls)
         # images + build cache
         self.assertIn("image prune -f", calls)
@@ -276,6 +284,15 @@ class WpJanitorTest(unittest.TestCase):
         # state actually gone
         self.assertFalse((self.state / "containers" / "c_old_wp.status").exists())
         self.assertFalse((self.state / "volumes" / "wp_old_default.labels").exists())
+
+    def test_include_all_compose_reaps_legacy_manual_volumes(self):
+        r = self._run("--apply", "--grace", "60", "--include-all-compose")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = (self.state / "calls.log").read_text()
+        # legacy unreferenced manual-project volume reaped with the flag,
+        # but the manual container itself is still never removed
+        self.assertIn("volume rm mvp_data", calls)
+        self.assertNotIn("rm c_manual", calls)
 
     def test_grace_period_protects_recent_leftovers(self):
         # with a huge grace period nothing is old enough

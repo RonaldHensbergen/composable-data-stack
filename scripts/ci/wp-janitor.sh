@@ -23,6 +23,8 @@ GRACE=60
 LINK_DIR=""
 DOCKER="${DOCKER:-docker}"
 PRUNE_UNUSED_IMAGES=0
+INCLUDE_ALL_COMPOSE=0
+REAPED_PROJECTS=""
 
 usage() {
     sed -n '2,16p' "$0" >&2
@@ -36,6 +38,7 @@ while [ $# -gt 0 ]; do
         --link-dir) LINK_DIR="${2:?--link-dir needs a value}"; shift ;;
         --docker) DOCKER="${2:?--docker needs a value}"; shift ;;
         --prune-unused-images) PRUNE_UNUSED_IMAGES=1 ;;
+        --include-all-compose) INCLUDE_ALL_COMPOSE=1 ;;
         -h|--help) usage ;;
         *) echo "wp-janitor: unknown argument: $1" >&2; usage ;;
     esac
@@ -92,20 +95,29 @@ for id in $wp_ids; do
     fi
 done
 
-# --- 2. exited compose proof containers whose project has no running member --
+# --- 2. exited compose containers of CI-owned projects with no running member
+# A compose container is CI-owned only when its config_files label points into
+# the Woodpecker workspace (/woodpecker/...); manually started stacks on the
+# agent host (e.g. /home/...) are never touched.
 compose_ids="$("$DOCKER" ps -aq --filter status=exited --filter label=com.docker.compose.project 2>/dev/null || true)"
 for id in $compose_ids; do
     created="$("$DOCKER" inspect -f '{{.Created}}' "$id" 2>/dev/null || true)"
     labels="$("$DOCKER" inspect -f '{{json .Config.Labels}}' "$id" 2>/dev/null || true)"
     project="$(printf '%s' "$labels" | grep -o '"com.docker.compose.project":"[^"]*"' | head -1 | cut -d'"' -f4)"
     [ -n "$project" ] || continue
+    cfg="$(printf '%s' "$labels" | grep -o '"com.docker.compose.project.config_files":"[^"]*"' | head -1 | cut -d'"' -f4)"
+    case "$cfg" in
+        */woodpecker/*) ;;
+        *) SKIPPED=$((SKIPPED + 1)); continue ;;  # not CI-owned
+    esac
     running="$("$DOCKER" ps -q --filter label=com.docker.compose.project="$project" 2>/dev/null || true)"
     if [ -n "$running" ]; then
         SKIPPED=$((SKIPPED + 1))
         continue
     fi
     if older_than_cutoff "$created"; then
-        action "exited compose container of project $project created $created" rm "$id"
+        action "exited CI compose container of project $project created $created" rm "$id"
+        REAPED_PROJECTS="$REAPED_PROJECTS $project"
     else
         SKIPPED=$((SKIPPED + 1))
     fi
@@ -115,8 +127,16 @@ done
 for vol in $("$DOCKER" volume ls -q 2>/dev/null || true); do
     case "$vol" in
         wp_*|woodpecker-agent-config) ;;
-        *) vlabels="$("$DOCKER" volume inspect -f '{{json .Labels}}' "$vol" 2>/dev/null || true)"
-           case "$vlabels" in *com.docker.compose.project*) ;; *) continue ;; esac ;;
+        *)
+            vlabels="$("$DOCKER" volume inspect -f '{{json .Labels}}' "$vol" 2>/dev/null || true)"
+            vproj="$(printf '%s' "$vlabels" | grep -o '"com.docker.compose.project":"[^"]*"' | head -1 | cut -d'"' -f4)"
+            [ -n "$vproj" ] || continue
+            if [ "$INCLUDE_ALL_COMPOSE" -eq 0 ]; then
+                # only reap volumes of projects whose CI containers were reaped
+                # this run (containers carry the /woodpecker/ origin marker;
+                # volumes do not) — manual stacks are never touched
+                case " $REAPED_PROJECTS " in *" $vproj "*) ;; *) continue ;; esac
+            fi ;;
     esac
     [ "$vol" = "woodpecker-agent-config" ] && continue
     refs="$("$DOCKER" ps -aq --filter volume="$vol" 2>/dev/null || true)"

@@ -104,7 +104,12 @@ dangling images and old build cache accumulate after jobs finish.
 `scripts/ci/wp-janitor.sh` reaps them. It is **dry-run by default** (`--apply`
 executes) and never touches running containers, the `wp-agent` container,
 volumes referenced by any container, or anything younger than `--grace`
-(default 60 minutes). Install it on every `docker=true` agent host, e.g.:
+(default 60 minutes). Compose stacks are only reaped when they are provably
+CI-owned — the container label `com.docker.compose.project.config_files` must
+point into the Woodpecker workspace (`/woodpecker/...`) — so stacks you start
+manually on the agent host are never touched; `--include-all-compose` reaps
+legacy unreferenced compose volumes of unknown origin (one-time cleanup).
+Install it on every `docker=true` agent host, e.g.:
 
 ```cron
 17 * * * * root /usr/local/sbin/wp-janitor.sh --apply --grace 60m --link-dir /woodpecker/w >> /var/log/wp-janitor.log 2>&1
