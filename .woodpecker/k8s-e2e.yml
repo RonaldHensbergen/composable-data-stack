@@ -101,9 +101,14 @@ steps:
         apt-get update -qq
         apt-get install -y -qq --no-install-recommends make git
         curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
-        mkdir -p /usr/local/lib/docker/cli-plugins
+        mkdir -p /usr/local/lib/docker/cli-plugins /usr/local/libexec/docker/cli-plugins
         curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
         chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+        # buildx plugin: without it `docker build` falls back to the legacy
+        # builder, which rejects COPY --chmod in images/dagster
+        curl -fsSL -o /usr/local/libexec/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v0.20.1/docker-buildx-linux-amd64
+        chmod +x /usr/local/libexec/docker/cli-plugins/docker-buildx
+        export DOCKER_BUILDKIT=1
         export PATH="$$PWD/.ci-tmp/bin:$$PATH"
         make k3d-e2e
         EOS
