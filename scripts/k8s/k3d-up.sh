@@ -25,6 +25,7 @@ else
     --port "127.0.0.1:${CDS_DAGSTER_PORT}:30300@server:0" \
     --port "127.0.0.1:${CDS_SUPERSET_PORT}:30808@server:0" \
     --k3s-arg "--disable=traefik@server:0" \
+    --k3s-arg "--kubelet-arg=feature-gates=KubeletInUserNamespace=true@server:0" \
     --wait
 fi
 
