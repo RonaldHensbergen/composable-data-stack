@@ -185,7 +185,7 @@ release-tag-reminder `43 8 * * *`, version-bump `0 9 * * 1`.
     `docker=true` agent and the Trusted > Volumes setting exist: without the
     agent they would pend forever and keep every PR head status non-terminal.
     Re-add `pull_request` to their `when` blocks once the agent is registered.
-13. **Codeberg issues/PRs are bot-only.** Human issues and PRs live on the
-    GitHub mirror (see AGENTS.md); on Codeberg, only bot-created issues/PRs
-    (e.g. Renovate) are handled. Cross-link human Codeberg items to the GitHub
-    mirror instead of discussing them there.
+13. **GitHub is bot-only; Codeberg is canonical for humans.** Human issues and
+    PRs are handled on Codeberg. On GitHub, only bot-created issues/PRs (the
+    agent's own, Renovate/Dependabot) are handled; human GitHub items are
+    cross-linked to Codeberg instead of being discussed there.
