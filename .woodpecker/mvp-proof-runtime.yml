@@ -52,7 +52,13 @@ steps:
       - python -m pip install --quiet --upgrade pip
       - pip install --quiet .
       - mkdir -p mvp-artifacts
-      - python -m unittest tests.test_compose_runtime_smoke -v 2>&1 | tee mvp-artifacts/runtime-proof.log
+      # capture the log but propagate the unittest exit code (a bare `| tee`
+      # would mask failures with tee's exit code under /bin/sh)
+      - |
+        python -m unittest tests.test_compose_runtime_smoke -v > mvp-artifacts/runtime-proof.log 2>&1
+        rc=$?
+        cat mvp-artifacts/runtime-proof.log
+        exit $rc
 
   - name: failure-diagnostics
     image: python:3.14-bookworm
