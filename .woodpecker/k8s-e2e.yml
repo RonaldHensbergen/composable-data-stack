@@ -69,16 +69,26 @@ steps:
     image: docker:29-cli
     environment: *cds_env
     commands:
+      # docker:27-cli is alpine-based: the Makefile targets invoke bash scripts
+      - apk add --no-cache bash make git
       - export PATH="$$PWD/.ci-tmp/bin:$$PATH"
       - make k3d-build
 
   - name: k3d-e2e
-    image: docker:29-cli
+    # python image (not docker:NN-cli): e2e.sh runs .venv/bin/python, a venv
+    # created in setup-tools whose interpreter symlink only resolves here
+    image: python:3.14-bookworm
     environment:
       <<: *cds_env
       CDS_CLUSTER: cds-k8s-e2e-ci
       CDS_E2E_KEEP_CLUSTER: "1"
     commands:
+      # docker CLI + compose plugin for the host socket
+      - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
+      - mkdir -p /usr/local/lib/docker/cli-plugins
+      - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+      - chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+      - apt-get update -qq && apt-get install -y -qq --no-install-recommends make
       - export PATH="$$PWD/.ci-tmp/bin:$$PATH"
       - docker info
       - make k3d-e2e
@@ -113,6 +123,7 @@ steps:
       <<: *cds_env
       CDS_CLUSTER: cds-k8s-e2e-ci
     commands:
+      - apk add --no-cache bash make git
       - export PATH="$$PWD/.ci-tmp/bin:$$PATH"
       - make k3d-down || true
     when:

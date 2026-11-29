@@ -37,9 +37,9 @@ steps:
       - python -m venv .ci-tmp/cds-wheel
       - .ci-tmp/cds-wheel/bin/python -m pip install --quiet "$$wheel"
       - cd .ci-tmp
-      - .ci-tmp/cds-wheel/bin/cds --help
-      - .ci-tmp/cds-wheel/bin/cds validate "$$OLDPWD/profiles/local-dagster-postgres-superset/profile.yaml"
-      - .ci-tmp/cds-wheel/bin/python -c "from cli.security import _validate_rule_set; assert _validate_rule_set()['rules']"
+      - ./cds-wheel/bin/cds --help
+      - ./cds-wheel/bin/cds validate "$$OLDPWD/profiles/local-dagster-postgres-superset/profile.yaml"
+      - ./cds-wheel/bin/python -c "from cli.security import _validate_rule_set; assert _validate_rule_set()['rules']"
       - cd "$$OLDPWD"
       # full-stack smoke via cds get/init/up with the packaged wheel
       - stack_dir="$$PWD/.ci-tmp/cds-stack-smoke"

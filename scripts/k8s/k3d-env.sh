@@ -21,7 +21,7 @@ CDS_SLUG="${CDS_SLUG:0:24}"
 # SHA-256 (not SHA-1) is used purely to derive a deterministic local port number;
 # there is no security sensitivity here, but a modern hash avoids weak-hash
 # scanner findings (SonarCloud shell:S4790).
-_hash="$(printf '%s' "$CDS_BRANCH" | shasum -a 256 | cut -c1-8)"
+_hash="$(printf '%s' "$CDS_BRANCH" | sha256sum | cut -c1-8)"
 _dec="$((16#${_hash}))"
 CDS_PORT_BASE="$(( 20000 + (_dec % 1900) * 20 ))"
 

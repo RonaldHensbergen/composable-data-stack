@@ -139,7 +139,7 @@ wait_for_http() {
 
 PROFILE_DIR="$(cd "$(dirname "$PROFILE")" && pwd)"
 PROFILE="${PROFILE_DIR}/$(basename "$PROFILE")"
-E2E_PROFILE="$(mktemp "${PROFILE_DIR}/.cds-e2e-profile.XXXXXX.yaml")"
+E2E_PROFILE="$(mktemp "${PROFILE_DIR}/.cds-e2e-profile.XXXXXX")"
 if ! "${CDS_REPO_ROOT}/.venv/bin/python" \
   "${SCRIPT_DIR}/clusterip_profile.py" "$PROFILE" "$E2E_PROFILE"; then
   record_fail "isolated ClusterIP profile"
