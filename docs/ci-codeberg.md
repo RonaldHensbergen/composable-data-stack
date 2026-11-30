@@ -12,8 +12,8 @@ Codeberg offers:
 | `k8s-e2e.yml` | `.woodpecker/k8s-e2e.yml` | Woodpecker, `docker=true` agent | k3d needs a Docker daemon |
 | `mvp-proof.yml` | `.woodpecker/mvp-proof.yml` + `mvp-proof-runtime.yml` | Woodpecker (runtime half on `docker=true` agent) | runtime proof needs a daemon |
 | `build-python-package.yml` | inlined into `.woodpecker/release.yml`, `pypi.yml`, `testpypi.yml`; docker smoke → `.woodpecker/package-smoke.yml` | Woodpecker | Woodpecker has no reusable workflows / cross-pipeline artifacts |
-| `publish-images.yml` | `.woodpecker/publish-images.yml` + `publish-images-update-fixture.yml` | Woodpecker | daemonless buildah + trivy gate + cosign |
-| `image-security-scan.yml` | `.woodpecker/image-security-scan.yml` | Woodpecker | trivy (daemonless); cron scans published digests |
+| `publish-images.yml` | `.woodpecker/publish-images.yml` + `publish-images-update-fixture.yml` | Woodpecker, `docker=true` agent | host-daemon `docker build` + trivy gate + cosign (buildah needs userns, which step containers lack) |
+| `image-security-scan.yml` | `.woodpecker/image-security-scan.yml` | Woodpecker, `docker=true` agent (push legs); cron scans published digests daemonless | trivy; push legs `docker build` + `--input` archive |
 | `trivyignore-audit.yml` | `.woodpecker/trivyignore-audit.yml` | Woodpecker | trivy remote scans of 14 fixture images |
 | `mutation-tests.yml` | `.woodpecker/mutation-tests.yml` | Woodpecker | weekly full matrix exceeds hosted Forgejo runner caps |
 | `release.yml` / `pypi.yml` / `testpypi.yml` | `.woodpecker/release.yml` / `pypi.yml` / `testpypi.yml` | Woodpecker | tag-triggered; Forgejo release via REST, PyPI via token |
@@ -104,7 +104,8 @@ project via `gh` — port it to the labels in a follow-up.
 - **Woodpecker CI** at <https://ci.codeberg.org>: request access via the
   Codeberg-e.V. requests form, then enable the repo at
   <https://ci.codeberg.org/repos/add>. Pipelines needing a Docker daemon
-  (`docker-smoke-test`, `k8s-e2e`, `mvp-proof-runtime`, `package-smoke`) carry
+  (`docker-smoke-test`, `k8s-e2e`, `mvp-proof-runtime`, `package-smoke`,
+  `publish-images`, `image-security-scan`) carry
   `labels: {docker: "true"}` + a host socket `volumes:` entry — add a
   self-hosted agent with `WOODPECKER_AGENT_LABELS=docker=true` and enable the
   repo's **Trusted → Volumes** setting (see <https://docs.codeberg.org/ci/agents/>).
@@ -262,11 +263,18 @@ opt-in:
     `variables:` is the anchor-definition area (consumed via
     `environment: *anchor`, see `ci.yml`); plain root entries are not
     injected anywhere at runtime.
-12. The three Docker-needing pipelines (`docker-smoke-test`, `k8s-e2e`,
-    `mvp-proof-runtime`) exclude `pull_request` until the self-hosted
-    `docker=true` agent and the Trusted > Volumes setting exist: without the
-    agent they would pend forever and keep every PR head status non-terminal.
-    Re-add `pull_request` to their `when` blocks once the agent is registered.
+12. The Docker-needing pipelines (`docker-smoke-test`, `k8s-e2e`,
+    `mvp-proof-runtime`, `package-smoke`, `publish-images`,
+    `image-security-scan`) that exclude `pull_request` do so until the
+    self-hosted `docker=true` agent and the Trusted > Volumes setting exist:
+    without the agent they would pend forever and keep every PR head status
+    non-terminal. Re-add `pull_request` to their `when` blocks once the agent
+    is registered. `publish-images`/`image-security-scan` originally ran
+    daemonless with buildah on the shared agents, but buildah requires
+    `unshare(CLONE_NEWUSER)`/CAP_SYS_ADMIN, which Woodpecker's unprivileged
+    step containers don't have — every leg failed with "Operation not
+    permitted" (pipeline 221) — so they now use the `docker=true` agent's
+    host daemon like the other Docker pipelines.
 13. **GitHub is bot-only; Codeberg is canonical for humans.** Human issues and
     PRs are handled on Codeberg. On GitHub, agents only handle issues/PRs not
     authored by `RonaldHensbergen` (bot-created: the agent itself,
@@ -306,17 +314,24 @@ agent never collide. Client-side reads (`docker build -f`, `docker compose
 -f ... down`) use plain relative paths, which are already per-step correct.
 Because all parallel workflows still share one host daemon, steps that run
 compose source `scripts/ci/compose-project-env.sh`, which derives
-`COMPOSE_PROJECT_SUFFIX`/`COMPOSE_PROJECT_NAME` from `CI_PIPELINE_NUMBER` at
-step runtime (workflow-level `variables:` values are emptied by envsubst and
-then filtered out, so they must be set in a command). The runtime tests append
-that suffix to their fixed compose project names, so container/volume/network
-names stay unique per pipeline. Host-published ports are isolated the same way:
-the `ci` environment overlay
+`COMPOSE_PROJECT_SUFFIX`/`COMPOSE_PROJECT_NAME` from `CI_PIPELINE_NUMBER` +
+`CI_WORKFLOW_NAME` at step runtime (workflow-level `variables:` values are
+emptied by envsubst and then filtered out, so they must be set in a command).
+The identity is per **(pipeline, workflow)**, not per pipeline: one push
+pipeline can trigger several `docker=true` workflows at once (e.g.
+`docker-smoke-test` + `package-smoke` + `mvp-proof-runtime` when `images/**`
+changes), and per-pipeline-only names/ports made them collide (pipeline 221:
+`postgres` containers stuck in `Created` from host-port bind conflicts). The
+runtime tests append the suffix to their fixed compose project names, so
+container/volume/network names stay unique per workflow. Host-published ports
+are isolated the same way: the `ci` environment overlay
 (`profiles/local-dagster-postgres-superset/environments/ci.yaml`) renders
 `127.0.0.1:${CDS_*_PORT}:...` placeholders, which compose resolves from the
-per-pipeline ports that `compose-project-env.sh` derives from
-`CI_PIPELINE_NUMBER`, so concurrent `cds up` stacks never fight over
-5432/3000/6379/8088. The `--network host` wrapper is also required because the runtime
+per-(pipeline, workflow) ports that `compose-project-env.sh` derives by
+hashing `CI_PIPELINE_NUMBER` + `CI_WORKFLOW_NAME` into a 100-wide band per
+service (base ports spaced >=100 apart, all bands below the k3d range
+20000+), so concurrent `cds up` stacks never fight over 5432/3000/6379/8088.
+The `--network host` wrapper is also required because the runtime
 smoke tests and k8s e2e probe `http://127.0.0.1:<host-published port>`,
 which is unreachable from bridge-networked step containers (step-level
 `network_mode` is trust-gated in Woodpecker).

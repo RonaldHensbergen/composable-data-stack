@@ -1,8 +1,9 @@
-"""Per-pipeline host-port overrides for the Docker runtime proof tests.
+"""Per-(pipeline, workflow) host-port overrides for the Docker runtime proof tests.
 
 Under CI (CDS_CI set, see scripts/ci/compose-project-env.sh) several pipelines
-share one host daemon, so fixed host-publish ports would collide. The ports
-come from CDS_*_PORT env vars derived from CI_PIPELINE_NUMBER.
+share one host daemon, and one pipeline can run several docker=true workflows,
+so fixed host-publish ports would collide. The ports come from CDS_*_PORT env
+vars derived from CI_PIPELINE_NUMBER + CI_WORKFLOW_NAME.
 """
 
 import os

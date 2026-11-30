@@ -1,9 +1,16 @@
 # Publish Signed Images — migrated from .github/workflows/publish-images.yml.
 #
-# Runs daemonless on the shared agents using buildah (no Docker daemon needed):
-# build -> export docker-archive -> trivy gate on the archive -> push tags ->
+# Runs on the self-hosted `docker=true` agent using the host Docker daemon
+# (socket mounted in; see docs/ci-codeberg.md):
+# build -> docker save -> trivy gate on the archive -> push tags ->
 # digest -> cosign sign/attest -> verify. The weekly cron must be registered
 # as a cron job named `publish-images-weekly` at ci.codeberg.org.
+#
+# Note: the original migration ran daemonless with buildah on the shared
+# agents, but buildah needs unshare(CLONE_NEWUSER)/CAP_SYS_ADMIN, which the
+# unprivileged step containers don't have ("Operation not permitted"), so
+# every publish-images leg failed (pipeline 221); the host daemon on the
+# private docker=true agent is the proven path (same as docker-smoke-test).
 #
 # Migration deltas:
 # - Keyless cosign (GitHub OIDC, issuer token.actions.githubusercontent.com) is
@@ -14,7 +21,7 @@
 #   trust root — update them to the key-based trust root (see docs/ci-codeberg.md).
 # - docker/setup-buildx-action, docker/login-action, aquasecurity/trivy-action,
 #   sigstore/cosign-installer, peter-evans/dockerhub-description are replaced
-#   by buildah + trivy/cosign binaries + curl.
+#   by the docker CLI + trivy/cosign binaries + curl.
 # - Registries: codeberg.org (Forgejo package registry, the ghcr.io equivalent)
 #   + docker.io. The codeberg.org login uses the codeberg_token PAT, which must
 #   have the write:package scope. Secrets: codeberg_token, dockerhub_username,
@@ -28,6 +35,12 @@ when:
     branch: ${CI_REPO_DEFAULT_BRANCH}
     path: ["images/**", ".woodpecker/publish-images.yml", ".woodpecker/publish-images-update-fixture.yml"]
   - event: manual
+
+labels:
+  docker: "true"
+
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
 
 # Woodpecker 3 matrix: axes are string lists; structured combinations go in `include:`
 matrix:
@@ -56,7 +69,7 @@ matrix:
 
 steps:
   - name: publish-codeberg
-    image: quay.io/buildah/stable
+    image: docker:29-cli
     environment:
       # Step-level environment (not a root `variables:` list): Woodpecker only
       # injects step `environment` entries into the step's runtime env, so the
@@ -77,10 +90,11 @@ steps:
     commands:
       - |
         set -euo pipefail
+        apk add --no-cache curl jq
+        docker info >/dev/null
         # tools: trivy v0.75.0, cosign
         curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
         curl -fsSL https://github.com/sigstore/cosign/releases/download/v3.0.4/cosign-linux-amd64 -o /usr/local/bin/cosign && chmod +x /usr/local/bin/cosign
-        command -v jq >/dev/null || dnf install -y -q jq
 
         owner="$$(echo "${CI_REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
         ref="$$REGISTRY/$${owner}/cds-${IMAGE_NAME}"
@@ -101,15 +115,15 @@ steps:
           extra_tags="-t $$ref:alpine-sha-$${sha12} -t $$ref:alpine-latest"
         fi
 
-        buildah login -u "$$REGISTRY_USER" -p "$$REGISTRY_TOKEN" "$$REGISTRY"
+        echo "$$REGISTRY_TOKEN" | docker login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
         # build all tags; the cds/<name>:scan tag stays local and is only used
         # for the pre-push vulnerability gate via a docker-archive export
-        buildah bud --storage-driver vfs --isolation chroot -f "$$dockerfile" \
+        docker build -f "$$dockerfile" \
           -t "$$ref:$${prefix}sha-$${sha12}" -t "$$ref:$${prefix}latest" $$extra_tags \
           -t "cds/$${file_key}:scan" "$$context"
 
         # gate: scan the exact image about to be published, BEFORE any push
-        buildah push --storage-driver vfs "cds/$${file_key}:scan" "docker-archive:scan.tar"
+        docker save -o scan.tar "cds/$${file_key}:scan"
         set +e
         trivy image --quiet --input scan.tar --scanners vuln --severity HIGH,CRITICAL \
           --ignore-unfixed --ignorefile .trivyignore --format table --output "gate-$${file_key}.txt"
@@ -131,14 +145,14 @@ steps:
             sleep "$$delay"; delay=$$((delay * 2))
           done
         }
-        retry_push buildah push --storage-driver vfs "$$ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
-        retry_push buildah push --storage-driver vfs "$$ref:$${prefix}latest" "docker://$$ref:$${prefix}latest"
+        retry_push docker push "$$ref:$${prefix}sha-$${sha12}"
+        retry_push docker push "$$ref:$${prefix}latest"
         if [ "$$variant" = "hardened" ]; then
-          retry_push buildah push --storage-driver vfs "$$ref:alpine-sha-$${sha12}" "docker://$$ref:alpine-sha-$${sha12}"
-          retry_push buildah push --storage-driver vfs "$$ref:alpine-latest" "docker://$$ref:alpine-latest"
+          retry_push docker push "$$ref:alpine-sha-$${sha12}"
+          retry_push docker push "$$ref:alpine-latest"
         fi
 
-        digest="$$(buildah inspect --storage-driver vfs --type image --format '{{.FromImageDigest}}' "$$ref:$${prefix}sha-$${sha12}")"
+        digest="$$(docker image inspect "$$ref:$${prefix}sha-$${sha12}" --format '{{index .RepoDigests 0}}' | sed 's/.*@//')"
         if [ -z "$$digest" ] || [ "$$digest" = "<no value>" ]; then
           echo "no digest for $$ref after push; refusing to sign a guessed digest" >&2; exit 1
         fi
@@ -178,7 +192,7 @@ steps:
         echo "- trust: key-based cosign (COSIGN_PUBLIC_KEY), see docs/ci-codeberg.md"
 
   - name: publish-dockerhub
-    image: quay.io/buildah/stable
+    image: docker:29-cli
     environment:
       DOCKERHUB_USERNAME:
         from_secret: dockerhub_username
@@ -193,9 +207,10 @@ steps:
     commands:
       - |
         set -euo pipefail
+        apk add --no-cache curl jq
+        docker info >/dev/null
         curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
         curl -fsSL https://github.com/sigstore/cosign/releases/download/v3.0.4/cosign-linux-amd64 -o /usr/local/bin/cosign && chmod +x /usr/local/bin/cosign
-        command -v jq >/dev/null || dnf install -y -q jq
 
         # Determine base version per image (same rules as the GitHub original)
         case "${IMAGE_NAME}" in
@@ -226,15 +241,15 @@ steps:
           images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
         esac
 
-        buildah login -u "$$DOCKERHUB_USERNAME" -p "$$DOCKERHUB_TOKEN" docker.io
+        echo "$$DOCKERHUB_TOKEN" | docker login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
         extra_tags=""
         if [ -n "$$alpine_tag" ]; then extra_tags="-t $$ref:$$alpine_tag -t $$ref:$$alpine_latest_tag"; fi
-        buildah bud --storage-driver vfs --isolation chroot -f "$$dockerfile" \
+        docker build -f "$$dockerfile" \
           -t "$$ref:$$tag" -t "$$ref:$$latest_tag" $$extra_tags \
           -t "$$ref:$${prefix}sha-$${sha12}" \
           -t "cds/$${file_key}:scan" "$$context"
 
-        buildah push --storage-driver vfs "cds/$${file_key}:scan" "docker-archive:scan-dh.tar"
+        docker save -o scan-dh.tar "cds/$${file_key}:scan"
         set +e
         trivy image --quiet --input scan-dh.tar --scanners vuln --severity HIGH,CRITICAL \
           --ignore-unfixed --ignorefile .trivyignore --format table --output "gate-dh-$${file_key}.txt"
@@ -253,15 +268,15 @@ steps:
             sleep "$$delay"; delay=$$((delay * 2))
           done
         }
-        retry_push buildah push --storage-driver vfs "$$ref:$$tag" "docker://$$ref:$$tag"
-        retry_push buildah push --storage-driver vfs "$$ref:$$latest_tag" "docker://$$ref:$$latest_tag"
-        retry_push buildah push --storage-driver vfs "$$ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
+        retry_push docker push "$$ref:$$tag"
+        retry_push docker push "$$ref:$$latest_tag"
+        retry_push docker push "$$ref:$${prefix}sha-$${sha12}"
         if [ -n "$$alpine_tag" ]; then
-          retry_push buildah push --storage-driver vfs "$$ref:$$alpine_tag" "docker://$$ref:$$alpine_tag"
-          retry_push buildah push --storage-driver vfs "$$ref:$$alpine_latest_tag" "docker://$$ref:$$alpine_latest_tag"
+          retry_push docker push "$$ref:$$alpine_tag"
+          retry_push docker push "$$ref:$$alpine_latest_tag"
         fi
 
-        digest="$$(buildah inspect --storage-driver vfs --type image --format '{{.FromImageDigest}}' "$$ref:$${prefix}sha-$${sha12}")"
+        digest="$$(docker image inspect "$$ref:$${prefix}sha-$${sha12}" --format '{{index .RepoDigests 0}}' | sed 's/.*@//')"
         if [ -z "$$digest" ] || [ "$$digest" = "<no value>" ]; then
           echo "no digest for $$ref after push; refusing to sign a guessed digest" >&2; exit 1
         fi
@@ -293,10 +308,11 @@ steps:
         cosign attest --yes --key env://COSIGN_PRIVATE_KEY --predicate provenance-dh.json --type slsaprovenance "$$digest"
         # Docker Hub is eventually consistent for OCI referrers: retry with backoff
         retry() {
-          local attempts=10 delay=10 deadline=$$((SECONDS + 900)) n=0
+          local attempts=10 delay=10 n=0
+          local deadline=$$(( $$(date +%s) + 900 ))
           until timeout 90 "$$@"; do
             n=$$((n + 1))
-            if [ "$$n" -ge "$$attempts" ] || [ "$$SECONDS" -ge "$$deadline" ]; then return 1; fi
+            if [ "$$n" -ge "$$attempts" ] || [ "$$(date +%s)" -ge "$$deadline" ]; then return 1; fi
             echo "Retrying ($${n}/$${attempts}) after Docker Hub propagation delay..." >&2
             sleep "$$delay"; delay=$$((delay * 2)); [ "$$delay" -gt 60 ] && delay=60
           done

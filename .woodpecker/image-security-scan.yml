@@ -1,10 +1,17 @@
 # Image Security Scan — migrated from .github/workflows/image-security-scan.yml.
 #
-# Runs daemonless on the shared agents: PR/push runs build with buildah and
-# scan the exported docker-archive with trivy `--input`; the daily cron run
-# scans the published `repo@digest` refs from tests/fixtures/signed-images.json
-# directly (no build, no daemon). The daily cron must be registered as a cron
-# job named `image-security-scan-daily` at ci.codeberg.org.
+# Runs on the self-hosted `docker=true` agent (host Docker daemon via the
+# mounted socket): PR/push runs build with `docker build` and scan the exported
+# docker-archive with trivy `--input`; the daily cron run scans the published
+# `repo@digest` refs from tests/fixtures/signed-images.json directly (no build,
+# no daemon). The daily cron must be registered as a cron job named
+# `image-security-scan-daily` at ci.codeberg.org.
+#
+# Note: the original migration built with buildah on the shared agents, but
+# buildah needs unshare(CLONE_NEWUSER)/CAP_SYS_ADMIN, which the unprivileged
+# step containers don't have ("Operation not permitted"), so every push leg
+# failed (pipeline 221); the host daemon on the private docker=true agent is
+# the proven path (same as docker-smoke-test).
 # SBOMs are written to the workspace (Woodpecker has no artifact upload).
 #
 # Issue filing uses fj (forgejo-cli) plus the REST helpers in
@@ -17,6 +24,12 @@ when:
     branch: ${CI_REPO_DEFAULT_BRANCH}
     path: ["images/**", ".woodpecker/image-security-scan.yml"]
   - event: manual
+
+labels:
+  docker: "true"
+
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
 
 # Woodpecker 3 matrix: axes are string lists; structured combinations go in `include:`
 matrix:
@@ -47,17 +60,18 @@ steps:
   # Installs fj and writes its keys.json into the shared workspace (.ci-fj/).
   # Writes issues: never on pull_request (secrets are blocked there).
   - name: setup-fj
-    image: quay.io/buildah/stable
+    image: docker:29-cli
     when:
       event: [push, cron, manual]
     environment:
       FORGEJO_TOKEN:
         from_secret: codeberg_token
     commands:
+      - apk add --no-cache bash git jq curl python3
       - bash .forgejo/lib/setup-fj.sh
 
   - name: scan
-    image: quay.io/buildah/stable
+    image: docker:29-cli
     # writes issues via fj/REST: never on pull_request (secrets are blocked there)
     when:
       event: [push, cron, manual]
@@ -67,8 +81,10 @@ steps:
       FORGEJO_API_URL: https://codeberg.org/api/v1
       FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
     commands:
+      # coreutils: the script uses GNU `date -d '+72 hours'` for SLA deadlines
+      - apk add --no-cache bash jq python3 coreutils
       - curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
-      - command -v jq >/dev/null || dnf install -y -q jq
+      - docker info >/dev/null
       - . .forgejo/lib/api.sh
       - |
         file_issue() {
@@ -158,8 +174,8 @@ steps:
           case "$$dockerfile" in
             images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
           esac
-          buildah bud --storage-driver vfs --isolation chroot -f "$$dockerfile" -t "cds/$${file_key}:scan" "$$context"
-          buildah push --storage-driver vfs "cds/$${file_key}:scan" "docker-archive:scan-$${file_key}.tar"
+          docker build -f "$$dockerfile" -t "cds/$${file_key}:scan" "$$context"
+          docker save -o "scan-$${file_key}.tar" "cds/$${file_key}:scan"
           scan_input="--input scan-$${file_key}.tar"
           scan_target="scan-$${file_key}.tar"
           image_ref="cds/$${file_key}:scan (local build)"
