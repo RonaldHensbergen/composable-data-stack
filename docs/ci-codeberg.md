@@ -88,9 +88,11 @@ commands. The roadmap project is backed by repository labels —
 (Status field) — manipulated by the `project_items_json` / `project_add` /
 `project_set_field` helpers in `.forgejo/lib/api.sh`.
 `scripts/assign_project_order.py` works unmodified against the synthesized
-`items.json`. **Follow-up:** `tools/next_issue.py` / `tools/issue_context.py`
-still read the GitHub project via `gh` — port them to the labels (or to the
-Forgejo projects API) in a follow-up.
+`items.json`. `tools/next_issue.py` is dual-backend: with `FORGEJO_API_URL`
+set it reads the label-backed project over the Forgejo REST API (same skip
+rules as the GitHub path); without it, it uses `gh` + GitHub Projects as
+before. **Follow-up:** `tools/issue_context.py` still reads the GitHub
+project via `gh` — port it to the labels in a follow-up.
 
 ## Runners
 
@@ -199,8 +201,9 @@ Woodpecker UI without waiting for the cron.
    `.woodpecker/`; `scripts/check_agent_policy.py` reads PR labels via
    `scripts/forgejo_rest.py` when `FORGEJO_API_URL` is set (wired in
    `.woodpecker/ci.yml`); `tools/*.py|sh`
-   (`next_issue.py`, `issue_context.py`, `start_pr.sh`, …) still use `gh` +
-   GitHub Projects; `scripts/build_cra_release_evidence_manifest.py` and
+   (`issue_context.py`, `start_pr.sh`, …) still use `gh` +
+   GitHub Projects (`next_issue.py` is dual-backend since the port);
+   `scripts/build_cra_release_evidence_manifest.py` and
    `scripts/render_support_notice.py` hardcode github.com URLs;
    `docs/*.md` reference workflow paths.
 8. **Dependabot** (`.github/dependabot.yml`) does not run on Codeberg; the repo
