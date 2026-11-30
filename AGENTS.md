@@ -251,7 +251,7 @@ script, mention it explicitly to Ronald — on repetition it becomes a helper in
   `npx --yes markdownlint-cli@0.49.0 "**/*.md" ".github/**/*.md"`, YAML with
   `yamllint .`, Python deprecations with `ruff check .` (configured for
   Ruff's `UP` pyupgrade rules only), and Renovate config with
-  `npx --yes --package renovate@44.140.0 -- renovate-config-validator --strict renovate.json`
+  `npx --yes --package renovate@45.1.1 -- renovate-config-validator --strict renovate.json`
   (the same exact pin `make lint-renovate` and CI use).
   `pre-commit run --all-files` additionally runs the repository's selected
   Flake8 checks and file hygiene hooks.
