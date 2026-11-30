@@ -45,11 +45,12 @@ import yaml
 from cli.planner import build_plan
 from cli.renderer import render_compose
 from cli.validator import validate_profile
+from tests.ci_runtime_ports import ci_port
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE_FILE = REPO_ROOT / "docker-compose.objstore-proof.yml"
 
-PROJECT = "cds-objstore-proof"
+PROJECT = "cds-objstore-proof" + os.environ.get("COMPOSE_PROJECT_SUFFIX", "")
 SOURCE_SERVICE = "garage"
 DESTINATION_SERVICE = "backup-garage-garage"
 BACKUP_SERVICE = "object-storage-backup-rclone"
@@ -120,7 +121,7 @@ def _profile() -> dict:
                         "accessKeyFrom": "secrets.dst_access_key",
                         "secretKeyFrom": "secrets.dst_secret_key",
                         "rpcSecretFrom": "secrets.dst_rpc_secret",
-                        "port": 3901,
+                        "port": ci_port("CDS_GARAGE_PORT", 3901),
                     },
                 },
                 {

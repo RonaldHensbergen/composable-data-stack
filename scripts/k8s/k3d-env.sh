@@ -26,6 +26,13 @@ _dec="$((16#${_hash}))"
 CDS_PORT_BASE="$(( 20000 + (_dec % 1900) * 20 ))"
 
 CDS_CLUSTER="${CDS_CLUSTER:-cds-${CDS_SLUG}}"
+# Under CI (CDS_CI set by scripts/ci/compose-project-env.sh) several pipelines
+# share one host daemon: make the cluster name and port base unique per
+# pipeline so two concurrent k8s-e2e runs of the same branch cannot collide.
+if [[ -n "${CDS_CI:-}" && -n "${CI_PIPELINE_NUMBER:-}" ]]; then
+  CDS_CLUSTER="${CDS_CLUSTER}-p${CI_PIPELINE_NUMBER}"
+  CDS_PORT_BASE=$(( 20000 + (CI_PIPELINE_NUMBER % 95) * 20 ))
+fi
 CDS_CONTEXT="${CDS_CONTEXT:-k3d-${CDS_CLUSTER}}"
 CDS_NAMESPACE="${CDS_NAMESPACE:-cds-local}"
 CDS_RELEASE="${CDS_RELEASE:-cds}"

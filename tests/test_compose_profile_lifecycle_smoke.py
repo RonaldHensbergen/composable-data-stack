@@ -119,7 +119,18 @@ class ComposeProfileLifecycleSmokeTest(unittest.TestCase):
 
             # cds render (writes <repo-root>/docker-compose.yml, the path
             # `cds state` / `cds down` read).
-            self._run([sys.executable, "-m", "cli.main", "render", profile], env)
+            render_cmd = [sys.executable, "-m", "cli.main", "render", profile]
+            if os.getenv("CDS_CI"):
+                # ci overlay (when the profile ships one): host-publish ports
+                # become ${CDS_*_PORT} placeholders
+                profile_yaml = (
+                    Path(profile)
+                    if profile.endswith(".yaml")
+                    else REPO_ROOT / "profiles" / profile / "profile.yaml"
+                )
+                if (profile_yaml.parent / "environments" / "ci.yaml").exists():
+                    render_cmd += ["--environment", "ci"]
+            self._run(render_cmd, env)
             self.assertTrue(
                 COMPOSE_FILE.exists(), "docker-compose.yml was not generated"
             )

@@ -36,7 +36,10 @@ spec:
       - metadataDatabase
     properties:
       webPort:
-        type: integer
+        type:
+          - integer
+          - string
+        pattern: '^(\$\{CDS_[A-Z0-9_]+\}$|[0-9]+)$'
         minimum: 1
         maximum: 65535
         default: 8088
@@ -420,6 +423,10 @@ spec:
           depends_on:
             superset-init:
               condition: service_completed_successfully
+          # the web app exits if the metadata DB is momentarily unavailable
+          # during stack boot (e.g. a postgres restart under load); retry
+          # instead of staying down (dagster services use restart: always)
+          restart: on-failure
           environment:
             SUPERSET_SECRET_KEY: "${config.secretKeyFrom}"
             SUPERSET__SQLALCHEMY_DATABASE_URI: "${bindings.metadata-database.connectionUri}"

@@ -44,6 +44,7 @@ steps:
     image: python:3.14-bookworm
     environment: *cds_env
     commands:
+      - . scripts/ci/compose-project-env.sh
       - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
       - mkdir -p /usr/local/lib/docker/cli-plugins
       - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
@@ -54,23 +55,20 @@ steps:
       - mkdir -p mvp-artifacts .ci-tmp
       # The smoke test probes http://127.0.0.1:<published host port>, only
       # reachable from host-network containers (step-level network_mode is
-      # trust-gated), so run it in a --network host sibling via the docker
-      # socket. Capture the log but propagate the unittest exit code (a bare
-      # `| tee` would mask failures with tee's exit code under /bin/sh).
+      # trust-gated), so run it via scripts/ci/nested-run.sh (--network host
+      # sibling, workspace mounted at this workflow's own volume path).
+      # Capture the log but propagate the unittest exit code (a bare `| tee`
+      # would mask failures with tee's exit code under /bin/sh).
       - |
         cat > .ci-tmp/run-proof.sh <<'EOS'
         #!/bin/sh
         set -e
-        curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
-        mkdir -p /usr/local/lib/docker/cli-plugins
-        curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
-        chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+        . scripts/ci/install-docker-cli.sh
         pip install --quiet .
         python -m unittest tests.test_compose_runtime_smoke -v
         EOS
-      - env | grep '^CDS_' > .ci-tmp/cds.env || true
       - |
-        docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$$PWD:$$PWD" -w "$$PWD" --env-file .ci-tmp/cds.env python:3.14-bookworm sh .ci-tmp/run-proof.sh > mvp-artifacts/runtime-proof.log 2>&1
+        scripts/ci/nested-run.sh python:3.14-bookworm sh .ci-tmp/run-proof.sh > mvp-artifacts/runtime-proof.log 2>&1
         rc=$$?
         cat mvp-artifacts/runtime-proof.log
         exit $$rc
@@ -79,18 +77,20 @@ steps:
     image: python:3.14-bookworm
     environment: *cds_env
     commands:
+      - . scripts/ci/compose-project-env.sh
+      - . scripts/ci/install-docker-cli.sh
       - mkdir -p mvp-artifacts
       - |
         if [ -f docker-compose.yml ]; then
           cp docker-compose.yml mvp-artifacts/rendered-compose.yml
-          docker compose -f docker-compose.yml ps -a > mvp-artifacts/compose-ps.txt 2>&1 || true
-          docker compose -f docker-compose.yml logs --no-color --timestamps > mvp-artifacts/compose-logs.txt 2>&1 || true
+          docker compose -f "docker-compose.yml" ps -a > mvp-artifacts/compose-ps.txt 2>&1 || true
+          docker compose -f "docker-compose.yml" logs --no-color --timestamps > mvp-artifacts/compose-logs.txt 2>&1 || true
           : > mvp-artifacts/container-health.jsonl
-          for container_id in $$(docker compose -f docker-compose.yml ps -aq); do
+          for container_id in $$(docker compose -f "docker-compose.yml" ps -aq); do
             docker inspect "$$container_id" --format '{"Name":{{json .Name}},"Image":{{json .Config.Image}},"State":{{json .State}},"RestartCount":{{json .RestartCount}}}' >> mvp-artifacts/container-health.jsonl || true
           done
-          docker compose -f docker-compose.yml exec -T postgres sh -c 'PGPASSWORD="$CDS_ANALYTICS_DB_PASSWORD" psql -U "$CDS_ANALYTICS_DB_USER" -d "$CDS_ANALYTICS_DB_NAME" -At -c "SELECT count(*) FROM offers_1000 WHERE source_file = '"'"'offers-1000.csv'"'"';"' > mvp-artifacts/sql-assertions.txt 2>&1 || true
-          docker compose -f docker-compose.yml exec -T dagster-user-code dagster run list --limit 10 > mvp-artifacts/dagster-runs.txt 2>&1 || true
+          docker compose -f "docker-compose.yml" exec -T postgres sh -c 'PGPASSWORD="$CDS_ANALYTICS_DB_PASSWORD" psql -U "$CDS_ANALYTICS_DB_USER" -d "$CDS_ANALYTICS_DB_NAME" -At -c "SELECT count(*) FROM offers_1000 WHERE source_file = '"'"'offers-1000.csv'"'"';"' > mvp-artifacts/sql-assertions.txt 2>&1 || true
+          docker compose -f "docker-compose.yml" exec -T dagster-user-code dagster run list --limit 10 > mvp-artifacts/dagster-runs.txt 2>&1 || true
         fi
       - |
         python - <<'PYEOF'
@@ -145,6 +145,7 @@ steps:
   - name: cleanup
     image: docker:29-cli
     commands:
+      - . scripts/ci/compose-project-env.sh
       - |
         if [ -f docker-compose.yml ]; then
           docker compose -f docker-compose.yml down -v --remove-orphans || true

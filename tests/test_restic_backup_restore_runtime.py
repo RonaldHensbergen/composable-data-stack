@@ -48,12 +48,13 @@ import yaml
 from cli.planner import build_plan
 from cli.renderer import render_compose
 from cli.validator import validate_profile
+from tests.ci_runtime_ports import ci_port
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 COMPOSE_FILE = REPO_ROOT / "docker-compose.restic-proof.yml"
 
-SOURCE_PROJECT = "cds-restic-proof-src"
-CLEAN_PROJECT = "cds-restic-proof-clean"
+SOURCE_PROJECT = "cds-restic-proof-src" + os.environ.get("COMPOSE_PROJECT_SUFFIX", "")
+CLEAN_PROJECT = "cds-restic-proof-clean" + os.environ.get("COMPOSE_PROJECT_SUFFIX", "")
 REPO_VOLUME = "restic-restic-repo"
 DLT_STATE_VOLUME = "dlt-dlt-state"
 BACKUP_SERVICE = "restic-backup"
@@ -102,7 +103,7 @@ def _profile(host_directory: str) -> dict:
                         "username": "analytics",
                         "passwordFrom": "secrets.analytics_db_password",
                         "superuserPasswordFrom": "secrets.postgres_superuser_password",
-                        "port": 5432,
+                        "port": ci_port("CDS_POSTGRES_PORT", 5432),
                         "authentication": {"hostAuth": "scram-sha-256"},
                     },
                 },

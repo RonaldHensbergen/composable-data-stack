@@ -1297,6 +1297,15 @@ def _default_env_value(env_name: str, is_secret: bool) -> str:
         match = re.match(r"^CDS_([A-Z0-9]+)_DB_(?:NAME|USER)$", env_name)
         if match:
             return match.group(1).lower()
+        # host-publish ports of the local stack profile keep their defaults
+        port_defaults = {
+            "CDS_POSTGRES_PORT": "5432",
+            "CDS_KEYDB_PORT": "6379",
+            "CDS_DAGSTER_WEB_PORT": "3000",
+            "CDS_SUPERSET_WEB_PORT": "8088",
+        }
+        if env_name in port_defaults:
+            return port_defaults[env_name]
     return "change-me"
 
 

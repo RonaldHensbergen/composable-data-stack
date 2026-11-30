@@ -44,6 +44,7 @@ import yaml
 from cli.planner import build_plan
 from cli.renderer import render_compose
 from cli.validator import validate_profile
+from tests.ci_runtime_ports import patch_plan_ports
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROFILE = REPO_ROOT / "profiles" / "local-dagster-postgres-superset" / "profile.yaml"
@@ -56,8 +57,8 @@ PROD_OVERLAY = (
 )
 COMPOSE_FILE = REPO_ROOT / "docker-compose.restore-proof.yml"
 
-SOURCE_PROJECT = "cds-restore-proof-src"
-CLEAN_PROJECT = "cds-restore-proof-clean"
+SOURCE_PROJECT = "cds-restore-proof-src" + os.environ.get("COMPOSE_PROJECT_SUFFIX", "")
+CLEAN_PROJECT = "cds-restore-proof-clean" + os.environ.get("COMPOSE_PROJECT_SUFFIX", "")
 REPO_VOLUME = "postgres-postgres-backup-repo"
 BACKUP_SERVICE = "postgres-backup"
 PG_SERVICE = "postgres"
@@ -411,6 +412,7 @@ class PostgresBackupRestoreRuntimeTest(unittest.TestCase):
             plan, plan_diags = build_plan(
                 str(PROFILE), env_file=str(env_file), environment="prod"
             )
+            plan = patch_plan_ports(plan)
             self.assertIsNotNone(plan)
             self.assertEqual(
                 [d for d in plan_diags if d.level == "error"],

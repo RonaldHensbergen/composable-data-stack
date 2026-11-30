@@ -16,6 +16,7 @@ when:
 labels:
   docker: "true"
 
+
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock
 
@@ -23,6 +24,9 @@ steps:
   - name: build-images
     image: docker:29-cli
     commands:
+      # docker build reads -f/context client-side, and each step container
+      # has its own workspace volume mounted, so relative paths are already
+      # per-workflow correct even when several workflows run in parallel
       - |
         for dockerfile in $$(find . -name "Dockerfile*" -type f); do
           dir=$$(dirname "$$dockerfile")
@@ -39,6 +43,7 @@ steps:
     environment:
       CDS_RUN_DOCKER_SMOKE: "1"
     commands:
+      - . scripts/ci/compose-project-env.sh
       # docker CLI + compose plugin, talking to the mounted host socket
       - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
       - mkdir -p /usr/local/lib/docker/cli-plugins
@@ -56,15 +61,11 @@ steps:
         cat > .ci-tmp/run-smoke.sh <<'EOS'
         #!/bin/sh
         set -e
-        curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
-        mkdir -p /usr/local/lib/docker/cli-plugins
-        curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
-        chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+        . scripts/ci/install-docker-cli.sh
         pip install --quiet .
         python -m unittest tests.test_compose_runtime_smoke tests.test_compose_profile_lifecycle_smoke tests.test_vault_init_db_runtime tests.test_postgres_backup_restore_runtime tests.test_restic_backup_restore_runtime tests.test_object_storage_backup_runtime tests.test_observability_runtime_smoke -v
         EOS
-      - env | grep '^CDS_' > .ci-tmp/cds.env || true
-      - docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock -v "$$PWD:$$PWD" -w "$$PWD" --env-file .ci-tmp/cds.env python:3.14-bookworm sh .ci-tmp/run-smoke.sh
+      - scripts/ci/nested-run.sh python:3.14-bookworm sh .ci-tmp/run-smoke.sh
     # container logs land in smoke-logs/ in the workspace on failure (visible
     # in the step logs; Woodpecker has no artifact upload)
     failure: ignore
@@ -72,25 +73,28 @@ steps:
   - name: cleanup
     image: docker:29-cli
     commands:
+      - . scripts/ci/compose-project-env.sh
+      # compose -f is read client-side and `down` only needs the project
+      # labels, so relative paths are enough (each step has its own volume)
       - |
         if [ -f docker-compose.yml ]; then
-          docker compose -f docker-compose.yml down -v --remove-orphans || true
+          docker compose -f "docker-compose.yml" down -v --remove-orphans || true
         fi
         if [ -f docker-compose.restore-proof.yml ]; then
           for p in cds-restore-proof-src cds-restore-proof-clean; do
-            docker compose -f docker-compose.restore-proof.yml -p "$$p" down -v --remove-orphans || true
+            docker compose -f "docker-compose.restore-proof.yml" -p "$$p$$COMPOSE_PROJECT_SUFFIX" down -v --remove-orphans || true
           done
         fi
         if [ -f docker-compose.restic-proof.yml ]; then
           for p in cds-restic-proof-src cds-restic-proof-clean; do
-            docker compose -f docker-compose.restic-proof.yml -p "$$p" down -v --remove-orphans || true
+            docker compose -f "docker-compose.restic-proof.yml" -p "$$p$$COMPOSE_PROJECT_SUFFIX" down -v --remove-orphans || true
           done
         fi
         if [ -f docker-compose.objstore-proof.yml ]; then
-          docker compose -f docker-compose.objstore-proof.yml -p cds-objstore-proof down -v --remove-orphans || true
+          docker compose -f "docker-compose.objstore-proof.yml" -p "cds-objstore-proof$$COMPOSE_PROJECT_SUFFIX" down -v --remove-orphans || true
         fi
         if [ -f docker-compose.observability-smoke.yml ]; then
-          docker compose -f docker-compose.observability-smoke.yml -p cds-observability-smoke-proof down -v --remove-orphans || true
+          docker compose -f "docker-compose.observability-smoke.yml" -p "cds-observability-smoke-proof$$COMPOSE_PROJECT_SUFFIX" down -v --remove-orphans || true
         fi
     when:
       status: [success, failure]

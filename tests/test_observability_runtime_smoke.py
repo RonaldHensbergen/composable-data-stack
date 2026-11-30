@@ -33,16 +33,17 @@ import yaml
 from cli.planner import build_plan
 from cli.renderer import render_compose
 from cli.validator import validate_profile
+from tests.ci_runtime_ports import ci_port, patch_plan_ports
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PROFILE = REPO_ROOT / "profiles" / "local-loki-otel-collector" / "profile.yaml"
 
-PROJECT = "cds-observability-smoke-proof"
+PROJECT = "cds-observability-smoke-proof" + os.environ.get("COMPOSE_PROJECT_SUFFIX", "")
 COMPOSE_FILE = REPO_ROOT / "docker-compose.observability-smoke.yml"
 
-INGEST_PORT = 8686
-OTLP_HTTP_PORT = 4318
-HEALTH_PORT = 13133
+INGEST_PORT = ci_port("CDS_OBS_INGEST_PORT", 8686)
+OTLP_HTTP_PORT = ci_port("CDS_OBS_OTLP_PORT", 4318)
+HEALTH_PORT = ci_port("CDS_OBS_HEALTH_PORT", 13133)
 
 # Retry only known-transient registry flakes (mirrors test_compose_runtime_smoke.py).
 _TRANSIENT_REGISTRY_ERROR_MARKERS = (
@@ -282,6 +283,7 @@ class ObservabilityRuntimeSmokeTest(unittest.TestCase):
         )
 
         plan, plan_diags = build_plan(str(PROFILE))
+        plan = patch_plan_ports(plan)
         self.assertIsNotNone(plan)
         self.assertEqual(
             [d for d in plan_diags if d.level == "error"],

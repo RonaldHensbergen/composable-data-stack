@@ -36,7 +36,10 @@ spec:
       - storage
     properties:
       webPort:
-        type: integer
+        type:
+          - integer
+          - string
+        pattern: '^(\$\{CDS_[A-Z0-9_]+\}$|[0-9]+)$'
         minimum: 1
         maximum: 65535
         default: 3000

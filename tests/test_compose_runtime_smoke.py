@@ -92,16 +92,17 @@ class ComposeRuntimeSmokeTest(unittest.TestCase):
                     ],
                     env,
                 )
-            self._run(
-                [
-                    sys.executable,
-                    "-m",
-                    "cli.main",
-                    "render",
-                    "local-dagster-postgres-superset",
-                ],
-                env,
-            )
+            render_cmd = [
+                sys.executable,
+                "-m",
+                "cli.main",
+                "render",
+                "local-dagster-postgres-superset",
+            ]
+            if os.getenv("CDS_CI"):
+                # ci overlay: host-publish ports become ${CDS_*_PORT} placeholders
+                render_cmd += ["--environment", "ci"]
+            self._run(render_cmd, env)
             self.assertTrue(
                 self.compose_file.exists(), "docker-compose.yml was not generated"
             )
@@ -410,8 +411,8 @@ class ComposeRuntimeSmokeTest(unittest.TestCase):
         self.assertEqual(init.get("State"), "exited")
         self.assertEqual(int(init.get("ExitCode", -1)), 0)
 
-        self._wait_for_http("http://127.0.0.1:3000/server_info")
-        self._wait_for_http("http://127.0.0.1:8088/health")
+        self._wait_for_http(f"http://127.0.0.1:{os.environ.get('CDS_DAGSTER_WEB_PORT', '3000')}/server_info")
+        self._wait_for_http(f"http://127.0.0.1:{os.environ.get('CDS_SUPERSET_WEB_PORT', '8088')}/health")
 
     def _verify_forced_readiness_recovery(self, env: dict[str, str]) -> None:
         """Start a subset of services out of dependency order (--no-deps), confirm their dependencies stay down, then bring up the full stack and confirm it still reaches healthy state."""
@@ -464,7 +465,10 @@ class ComposeRuntimeSmokeTest(unittest.TestCase):
         self._assert_stack_ready(env)
 
     def _wait_for_stack_ready(self, env: dict[str, str]) -> None:
-        deadline = time.monotonic() + 300
+        # under parallel CI pipelines several stacks share one daemon, so allow
+        # a longer recovery window there
+        timeout = 600 if os.getenv("CDS_CI") else 300
+        deadline = time.monotonic() + timeout
         last_error: AssertionError | None = None
         while time.monotonic() < deadline:
             try:
@@ -473,7 +477,7 @@ class ComposeRuntimeSmokeTest(unittest.TestCase):
             except AssertionError as exc:
                 last_error = exc
                 time.sleep(5)
-        self.fail(f"Stack did not recover within 300 seconds: {last_error}")
+        self.fail(f"Stack did not recover within {timeout} seconds: {last_error}")
 
     @staticmethod
     def _parse_compose_ps(output: str) -> list[dict]:
@@ -756,7 +760,7 @@ class ComposeRuntimeSmokeTest(unittest.TestCase):
             headers["X-CSRFToken"] = csrf
         data = json.dumps(payload).encode("utf-8") if payload is not None else None
         request = urllib.request.Request(
-            f"http://127.0.0.1:8088{path}",
+            f"http://127.0.0.1:{os.environ.get('CDS_SUPERSET_WEB_PORT', '8088')}{path}",
             data=data,
             headers=headers,
         )

@@ -14,10 +14,18 @@ if [[ "$#" -gt 0 ]]; then
   shift
 fi
 CHART_DIR="${CDS_CHART_DIR:-${CDS_REPO_ROOT}/chart}"
-CDS_BIN="${CDS_BIN:-${CDS_REPO_ROOT}/.venv/bin/cds}"
+# Default to the venv interpreter with -m cli.main: the .venv/bin/cds
+# console script's shebang points at an absolute interpreter path that only
+# exists where the venv was created (breaks inside nested-run.sh siblings,
+# where the workspace is mounted at its daemon-side host path).
+if [[ -n "${CDS_BIN:-}" ]]; then
+  CDS_CMD=("$CDS_BIN")
+else
+  CDS_CMD=("${CDS_REPO_ROOT}/.venv/bin/python" -m cli.main)
+fi
 
 echo "==> cds up --target helm ${CDS_RELEASE} into ${CDS_NAMESPACE}"
-"$CDS_BIN" up "$PROFILE" \
+"${CDS_CMD[@]}" up "$PROFILE" \
   --target helm \
   --chart-dir "$CHART_DIR" \
   --namespace "$CDS_NAMESPACE" \

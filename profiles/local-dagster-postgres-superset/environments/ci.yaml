@@ -1,0 +1,23 @@
+# yaml-language-server: $schema=../../../cli/resources/profile.schema.json
+# CI environment overlay: the host-publish ports become ${CDS_*_PORT} runtime
+# placeholders (resolved by docker compose at up time from the environment), so
+# parallel Woodpecker pipelines sharing one host daemon never fight over
+# 127.0.0.1:5432/3000/6379/8088. scripts/ci/compose-project-env.sh sets the vars
+# per pipeline from CI_PIPELINE_NUMBER. Selected with `--environment ci`.
+metadata:
+  environment: development
+
+spec:
+  modules:
+    - id: postgres
+      config:
+        port: ${CDS_POSTGRES_PORT}
+    - id: dagster
+      config:
+        webPort: ${CDS_DAGSTER_WEB_PORT}
+    - id: keydb
+      config:
+        port: ${CDS_KEYDB_PORT}
+    - id: superset
+      config:
+        webPort: ${CDS_SUPERSET_WEB_PORT}

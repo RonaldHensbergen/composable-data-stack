@@ -237,3 +237,50 @@ Woodpecker UI without waiting for the cron.
     Renovate/Dependabot); anything under his name is cross-linked to Codeberg
     instead of being discussed there. Applies to newly created items —
     existing GitHub issues/PRs predate the convention and stay put.
+
+## Self-hosted `docker=true` agents
+
+The Docker-needing pipelines run on self-hosted Woodpecker agents labeled
+`docker=true` (org agents on ci.codeberg.org; the server-side agent filter is
+set to `{"docker": "true"}` via the API). Current agents:
+
+- `ronald-local-docker` — the laptop, rootless Docker. Rootless needs the
+  `cpuset` cgroup delegated to the user slice
+  (`/etc/systemd/system/user-1000.slice.d/10-delegate.conf` +
+  `systemctl daemon-reload`, plus the runtime
+  `echo +cpuset > .../cgroup.subtree_control` if the slice is already active),
+  a persistent `/var/run/docker.sock -> /run/user/1000/docker.sock` symlink
+  (`/etc/tmpfiles.d/docker-sock.conf`), and the agent's healthcheck server
+  disabled (`WOODPECKER_HEALTHCHECK=false`, container started with
+  `--no-healthcheck`) so it doesn't occupy host port 3000.
+- `hetzner-dev` — a rootful-Docker VM (ssh host `hetzner-dev`), higher
+  `WOODPECKER_MAX_WORKFLOWS`; it is exhausted first, the laptop is the
+  fallback.
+
+Steps that start *nested* docker (compose stacks/builds, k3d, the
+`--network host` wrappers) go through `scripts/ci/nested-run.sh`: it asks
+`scripts/ci/nested-workspace-prefix.sh` for the daemon-side host path of
+*this workflow's own* workspace volume (e.g.
+`/var/lib/docker/volumes/wp_<uuid>_default/_data`, read from the mounted
+socket via `docker inspect <step container>` or `/proc/self/mountinfo`) and
+mounts the volume at that same path in a `--network host` sibling container,
+so absolute paths handed to the daemon (compose project dir, build contexts,
+`-v` binds) resolve to this workflow's volume and parallel workflows on one
+agent never collide. Client-side reads (`docker build -f`, `docker compose
+-f ... down`) use plain relative paths, which are already per-step correct.
+Because all parallel workflows still share one host daemon, steps that run
+compose source `scripts/ci/compose-project-env.sh`, which derives
+`COMPOSE_PROJECT_SUFFIX`/`COMPOSE_PROJECT_NAME` from `CI_PIPELINE_NUMBER` at
+step runtime (workflow-level `variables:` values are emptied by envsubst and
+then filtered out, so they must be set in a command). The runtime tests append
+that suffix to their fixed compose project names, so container/volume/network
+names stay unique per pipeline. Host-published ports are isolated the same way:
+the `ci` environment overlay
+(`profiles/local-dagster-postgres-superset/environments/ci.yaml`) renders
+`127.0.0.1:${CDS_*_PORT}:...` placeholders, which compose resolves from the
+per-pipeline ports that `compose-project-env.sh` derives from
+`CI_PIPELINE_NUMBER`, so concurrent `cds up` stacks never fight over
+5432/3000/6379/8088. The `--network host` wrapper is also required because the runtime
+smoke tests and k8s e2e probe `http://127.0.0.1:<host-published port>`,
+which is unreachable from bridge-networked step containers (step-level
+`network_mode` is trust-gated in Woodpecker).

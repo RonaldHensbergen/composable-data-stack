@@ -14,6 +14,7 @@ when:
 labels:
   docker: "true"
 
+
 volumes:
   - /var/run/docker.sock:/var/run/docker.sock
 
@@ -21,6 +22,7 @@ steps:
   - name: package-smoke
     image: python:3.14-bookworm
     commands:
+      - . scripts/ci/compose-project-env.sh
       - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
       - mkdir -p /usr/local/lib/docker/cli-plugins
       - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
@@ -36,24 +38,40 @@ steps:
       - mkdir -p .ci-tmp
       - python -m venv .ci-tmp/cds-wheel
       - .ci-tmp/cds-wheel/bin/python -m pip install --quiet "$$wheel"
-      - cd .ci-tmp
-      - ./cds-wheel/bin/cds --help
-      - ./cds-wheel/bin/cds validate "$$OLDPWD/profiles/local-dagster-postgres-superset/profile.yaml"
-      - ./cds-wheel/bin/python -c "from cli.security import _validate_rule_set; assert _validate_rule_set()['rules']"
-      - cd "$$OLDPWD"
+      - .ci-tmp/cds-wheel/bin/cds --help
+      - .ci-tmp/cds-wheel/bin/cds validate profiles/local-dagster-postgres-superset/profile.yaml
+      - .ci-tmp/cds-wheel/bin/python -c "from cli.security import _validate_rule_set; assert _validate_rule_set()['rules']"
       # full-stack smoke via cds get/init/up with the packaged wheel
-      - stack_dir="$$PWD/.ci-tmp/cds-stack-smoke"
+      # (run from the repo root so nested-run.sh translates $PWD cleanly)
+      - repo="$$PWD"
+      - stack_dir=".ci-tmp/cds-stack-smoke"
       - rm -rf "$$stack_dir" && mkdir -p "$$stack_dir"
-      - cd "$$stack_dir"
-      - $$OLDPWD/.ci-tmp/cds-wheel/bin/cds get local-dagster-postgres-superset --local "$$OLDPWD"
-      - $$OLDPWD/.ci-tmp/cds-wheel/bin/cds init local-dagster-postgres-superset
-      - $$OLDPWD/.ci-tmp/cds-wheel/bin/cds up local-dagster-postgres-superset --timeout 600
+      - (cd "$$stack_dir" && "$$repo/.ci-tmp/cds-wheel/bin/cds" get local-dagster-postgres-superset --local "$$repo" && "$$repo/.ci-tmp/cds-wheel/bin/cds" init local-dagster-postgres-superset)
+      # cds up talks to the host docker daemon: run it in a --network host
+      # sibling via scripts/ci/nested-run.sh (host-published 127.0.0.1 ports
+      # reachable; workspace mounted through this workflow's own
+      # volume's daemon-side host path, so parallel workflows don't collide)
+      - |
+        cat > .ci-tmp/run-up.sh <<'EOS'
+        #!/bin/sh
+        set -e
+        . "$$NESTED_WORK/scripts/ci/install-docker-cli.sh"
+        cd "$$NESTED_WORK/.ci-tmp/cds-stack-smoke"
+        # invoke via the venv interpreter: the bin/cds shebang points at the
+        # in-step /woodpecker/src/... path, which does not exist in the
+        # nested container (the volume is mounted at its host path)
+        "$$NESTED_WORK/.ci-tmp/cds-wheel/bin/python" -m cli.main up local-dagster-postgres-superset --environment ci --timeout 600
+        EOS
+      - scripts/ci/nested-run.sh python:3.14-bookworm sh .ci-tmp/run-up.sh
 
   - name: teardown
     image: docker:29-cli
     commands:
+      - . scripts/ci/compose-project-env.sh
+      # compose -f is read client-side and `down` only needs the labels, so a
+      # relative path is enough here (each step has its own workspace volume)
       - |
-        stack_dir="$$PWD/.ci-tmp/cds-stack-smoke"
+        stack_dir=".ci-tmp/cds-stack-smoke"
         if [ -f "$$stack_dir/docker-compose.yml" ]; then
           docker compose -f "$$stack_dir/docker-compose.yml" down -v --remove-orphans || true
         fi

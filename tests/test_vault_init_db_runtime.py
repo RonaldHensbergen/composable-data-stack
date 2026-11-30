@@ -18,13 +18,14 @@ from pathlib import Path
 from cli.planner import build_plan
 from cli.renderer import render_compose
 from cli.validator import validate_profile
+from tests.ci_runtime_ports import patch_plan_ports
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 VAULT_PROFILE = (
     REPO_ROOT / "profiles" / "local-dagster-postgres-superset-vault" / "profile.yaml"
 )
 
-PROJECT = "cds-vault-initdb-proof"
+PROJECT = "cds-vault-initdb-proof" + os.environ.get("COMPOSE_PROJECT_SUFFIX", "")
 SERVICE = "postgres"
 
 # Non-default names catch hardcoded roles/databases.
@@ -229,6 +230,7 @@ class VaultInitDbRuntimeTest(unittest.TestCase):
             env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
             plan, plan_diags = build_plan(str(VAULT_PROFILE), env_file=str(env_file))
+            plan = patch_plan_ports(plan)
             self.assertIsNotNone(plan)
             self.assertEqual(
                 [d for d in plan_diags if d.level == "error"],
