@@ -67,7 +67,7 @@ lint-prompts:
 	python scripts/check_prompts.py
 
 lint-renovate:
-	npx --yes --package renovate@44.140.0 -- renovate-config-validator --strict renovate.json
+	npx --yes --package renovate@45.1.1 -- renovate-config-validator --strict renovate.json
 
 validate:
 	cds validate $(PROFILE)
