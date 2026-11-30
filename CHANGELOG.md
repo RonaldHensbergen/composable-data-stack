@@ -6,6 +6,8 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-11-30
+
 ### Changed
 
 - The `publish-images` Woodpecker pipeline no longer keeps `REGISTRY`/`REGISTRY_USER` in a root `variables:` list: those entries are not injected into the step's runtime environment (verified with a probe pipeline: only `CI_*` and matrix axes are envsubst-visible; user variables need `$$VAR` runtime refs), so `buildah login -u "$$REGISTRY_USER"` aborted with `REGISTRY_USER: unbound variable` under `set -u` (manual pipeline 39 failed in every matrix leg). The two values now live in the step-level `environment:` map, with the script references switched to `$$` runtime form; the unused `DOCKERHUB_REPO_PREFIX` variable was dropped. The same latent single-`$` refs to the `K3D_VERSION`/`K3D_LINUX_AMD64_SHA256` root variables in `k8s-e2e.yml` were fixed the same way (issue #1374).
