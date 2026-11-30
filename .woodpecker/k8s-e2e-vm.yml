@@ -1,0 +1,100 @@
+# Kubernetes E2E on NESTED VMs (qemu/KVM inside the agent VM) — OPTIONAL.
+#
+# This pipeline is opt-in only: it triggers on manual runs and the weekly cron
+# `k8s-e2e-vm-weekly` (register in repo settings at ci.codeberg.org), never on
+# push/pull_request, so default CI and PR gating are unaffected. It needs
+# nested virtualization on the agent host: run
+#   sudo scripts/ci/nested-vm-host.sh setup
+# once on the docker=true agent (hetzner-dev) to enable KVM and build the
+# cds-ci-qemu controller image. When KVM is unavailable (e.g. cloud vCPUs
+# without nested virt) the pipeline SKIPS cleanly (exit 0) unless
+# CDS_NESTED_VM_REQUIRED=1, in which case it fails loudly.
+#
+# See docs/ci-codeberg.md "Optional nested VMs (KVM) inside a docker=true
+# agent". All VM state lives under .ci-tmp/vm-state in this workflow's own
+# workspace, so parallel workflows on one agent never collide.
+
+when:
+  - event: manual
+  - event: cron
+    cron: k8s-e2e-vm-weekly
+
+labels:
+  docker: "true"
+
+volumes:
+  - /var/run/docker.sock:/var/run/docker.sock
+
+variables:
+  # User variables are not envsubst-visible; reference as $$VAR at runtime
+  # (same rule as K3D_VERSION in k8s-e2e.yml).
+  NESTED_VM_NODES: "3"
+  NESTED_VM_CPUS: "2"
+  NESTED_VM_MEMORY: "8192"
+  CDS_NESTED_VM_REQUIRED: "0"
+  KUBECTL_VERSION: v1.33.0
+
+steps:
+  - name: setup-tools
+    image: python:3.14-bookworm
+    commands:
+      - mkdir -p .ci-tmp/bin
+      - curl -fsSL -o .ci-tmp/bin/kubectl "https://dl.k8s.io/release/$$KUBECTL_VERSION/bin/linux/amd64/kubectl" && chmod +x .ci-tmp/bin/kubectl
+      - curl -fsSL https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz | tar -xz --strip-components=1 -C .ci-tmp/bin linux-amd64/helm
+      # docker CLI + compose plugin for the host socket
+      - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
+      - mkdir -p /usr/local/lib/docker/cli-plugins
+      - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+      - chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+      - python -m pip install --quiet --upgrade pip
+      - pip install --quiet .
+      # render/plan proof of the kubernetes profile (no cluster needed)
+      - cds test profiles/local-kubernetes-example/profile.yaml --target helm
+
+  - name: vm-up
+    image: docker:27-cli
+    commands:
+      - mkdir -p .ci-tmp/vm-state
+      - |
+        if ! docker image inspect cds-ci-qemu:latest >/dev/null 2>&1; then
+          echo "cds-ci-qemu image missing — run 'sudo scripts/ci/nested-vm-host.sh setup' on the agent host"
+          if [ "$$CDS_NESTED_VM_REQUIRED" = "1" ]; then exit 3; fi
+          touch .ci-tmp/vm-skip; echo "SKIP: nested VMs not set up on this agent"; exit 0
+        fi
+      - |
+        if ! docker run --rm --network host --device /dev/kvm:/dev/kvm -v "$$PWD:$$PWD" -w "$$PWD" cds-ci-qemu:latest sh -c 'scripts/ci/nested-vm.sh check'; then
+          echo "KVM unavailable on this agent (no vmx/svm or no /dev/kvm)"
+          if [ "$$CDS_NESTED_VM_REQUIRED" = "1" ]; then exit 3; fi
+          touch .ci-tmp/vm-skip; echo "SKIP: nested VMs unavailable on this agent"; exit 0
+        fi
+      # controller stays alive so the daemonized qemu processes keep running
+      - docker run -d --name cds-nested-vm-$$CI_PIPELINE_ID --network host --device /dev/kvm:/dev/kvm -v "$$PWD/.ci-tmp/vm-state:/state" -v "$$PWD:$$PWD" -w "$$PWD" cds-ci-qemu:latest sh -c 'scripts/ci/nested-vm.sh up --state-dir /state --nodes $$NESTED_VM_NODES --cpus $$NESTED_VM_CPUS --memory $$NESTED_VM_MEMORY && sleep infinity'
+      - |
+        for i in $$(seq 1 120); do
+          docker logs cds-nested-vm-$$CI_PIPELINE_ID 2>/dev/null | grep -q 'kubeconfig at' && break
+          docker inspect -f '{{.State.Running}}' cds-nested-vm-$$CI_PIPELINE_ID 2>/dev/null | grep -q false && break
+          sleep 5
+        done
+      - docker logs cds-nested-vm-$$CI_PIPELINE_ID
+      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig get nodes -o wide
+
+  - name: vm-smoke
+    image: docker:27-cli
+    commands:
+      - |
+        if [ -f .ci-tmp/vm-skip ]; then echo "SKIP: no nested VM cluster"; exit 0; fi
+      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig run cds-vm-smoke --image=nginx:1.27-alpine --restart=Never
+      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig wait --for=condition=Ready pod/cds-vm-smoke --timeout=180s
+      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig get pod cds-vm-smoke -o wide
+      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig delete pod cds-vm-smoke --wait=false
+
+  - name: vm-down
+    image: docker:27-cli
+    commands:
+      - |
+        if [ -f .ci-tmp/vm-skip ]; then exit 0; fi
+        docker exec cds-nested-vm-$$CI_PIPELINE_ID sh -c 'scripts/ci/nested-vm.sh down --state-dir /state --purge' || true
+        docker rm -f cds-nested-vm-$$CI_PIPELINE_ID || true
+    when:
+      status: [success, failure]
+    failure: ignore

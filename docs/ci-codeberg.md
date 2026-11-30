@@ -161,6 +161,7 @@ Woodpecker cron jobs to create in repo settings (each maps to a
 | `mutation-tests-weekly` | `5 6 * * 4` | mutation-tests |
 | `mvp-proof-weekly` | `17 3 * * 1` | mvp-proof(+runtime) |
 | `k8s-e2e-weekly` | `43 3 * * 1` | k8s-e2e |
+| `k8s-e2e-vm-weekly` | `53 3 * * 1` | k8s-e2e-vm (optional nested VMs) |
 | `auto-merge-sweep` | `*/15 * * * *` | auto-merge |
 | `new-contributor-check-sweep` | `*/30 * * * *` | new-contributor-check |
 | `branch-hygiene-daily` | `0 8 * * *` | branch-hygiene |
@@ -173,6 +174,38 @@ Woodpecker cron jobs to create in repo settings (each maps to a
 Schedules match the original GitHub/Forgejo cron times. The automation
 pipelines also accept `manual` events, so they can be triggered from the
 Woodpecker UI without waiting for the cron.
+
+### Optional nested VMs (KVM) inside a `docker=true` agent
+
+Agent hosts can optionally run real VMs *inside* the agent VM (qemu/KVM), e.g.
+to e2e-test Kubernetes on VM nodes instead of k3d containers. This is strictly
+opt-in:
+
+- **Prerequisite:** the host must expose virtualization extensions
+  (`vmx`/`svm` in `/proc/cpuinfo` and a usable `/dev/kvm`). Dedicated bare
+  metal qualifies; cloud vCPUs without nested virtualization do not — there
+  `check` exits 3 and the VM pipelines skip.
+- **Bootstrap once per agent host** (as root):
+  `sudo scripts/ci/nested-vm-host.sh setup` — loads the KVM module (with
+  `nested=1` when the host is itself a VM), installs qemu/cloud-image tools,
+  and builds the `cds-ci-qemu` controller image from
+  `scripts/ci/nested-vm-qemu.Dockerfile`. `scripts/ci/nested-vm-host.sh check`
+  reports availability (exit 0 usable / 3 unavailable).
+- **Opt-in pipeline:** `.woodpecker/k8s-e2e-vm.yml` triggers only on `manual`
+  and the `k8s-e2e-vm-weekly` cron — never on `push`/`pull_request`, so PR
+  gating and default CI are unaffected. When KVM or the `cds-ci-qemu` image is
+  missing it skips cleanly (exit 0); set `CDS_NESTED_VM_REQUIRED=1` to fail
+  loudly instead.
+- **Cluster lifecycle:** `scripts/ci/nested-vm.sh up|down|check|status` boots
+  N qemu VMs (default 3 x 2 vCPU / 8 GB — fits `hetzner-dev`'s 8 CPU / 62 GB
+  next to agent work) running a pinned k3s, with all state under
+  `.ci-tmp/vm-state` in the workflow's own workspace (parallel-safe; reaped by
+  the `vm-down` step and by `wp-janitor.sh`). Inter-VM traffic uses a shared
+  qemu mcast socket network; the host reaches node0's ssh/6443 via user-net
+  `hostfwd` ports derived from a hash of the state dir, so concurrent
+  workflows never collide on ports either.
+- **Follow-up:** run the full profile e2e (`scripts/k8s/e2e.sh`) against the
+  VM cluster instead of k3d.
 
 ## Deliberate behavior changes / follow-ups
 
