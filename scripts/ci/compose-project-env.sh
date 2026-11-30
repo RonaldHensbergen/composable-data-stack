@@ -15,7 +15,7 @@
 : "${CI_PIPELINE_NUMBER:?CI_PIPELINE_NUMBER not set}"
 export CDS_CI=1
 _wf="${CI_WORKFLOW_NAME:-local}"
-_wftag="$(printf '%s' "$_wf" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | cut -c1-16)"
+_wftag="$(printf '%s' "$_wf" | tr '[:upper:]' '[:lower:]' | tr -c 'a-z0-9-' '-' | cut -c1-24)"
 export COMPOSE_PROJECT_SUFFIX="-p${CI_PIPELINE_NUMBER}-${_wftag}"
 export COMPOSE_PROJECT_NAME="cds-p${CI_PIPELINE_NUMBER}-${_wftag}"
 
