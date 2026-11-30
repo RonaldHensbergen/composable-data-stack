@@ -96,6 +96,20 @@ class ForgejoFetchTest(unittest.TestCase):
         self.assertEqual(len(items), 51)
         self.assertEqual(items[-1]["number"], 100)  # order 999 sorts last
 
+    def test_null_assignees_parse_as_empty(self):
+        # Forgejo returns "assignees": null (not []) for unassigned issues.
+        payload = issue_payload(7, labels=["roadmap-project", "order:1"])
+        payload["assignees"] = None
+
+        def fake_get(path):
+            if "issues?state=all" in path:
+                return [payload]
+            return []
+
+        with mock.patch.object(self.mod.forgejo_rest, "get", fake_get):
+            items = self.mod.fetch_project_items()
+        self.assertEqual(items[0]["assignees"], [])
+
     def test_assignees_carried_in_item(self):
         def fake_get(path):
             if "issues?state=all" in path:

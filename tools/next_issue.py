@@ -157,7 +157,7 @@ def fetch_project_items_forgejo() -> list[dict]:
             "milestone": (it.get("milestone") or {}).get("title", ""),
             "order": order,
             "status": status,
-            "assignees": [a.get("login", "") for a in it.get("assignees", [])],
+            "assignees": [a.get("login", "") for a in (it.get("assignees") or [])],
         })
     issues.sort(key=lambda i: i["order"] if i["order"] is not None else float("inf"))
     return issues
