@@ -282,7 +282,10 @@ class ResticBackupRestoreRuntimeTest(unittest.TestCase):
     ) -> subprocess.CompletedProcess:
         # RESTIC_REPOSITORY is exported inside the scheduler's process, so a
         # plain `docker compose exec` does not see it; mirror the
-        # cds-restic-env resolution the entrypoint performs.
+        # cds-restic-env resolution the entrypoint performs. --lock-wait makes
+        # the command wait out the scheduler's own backup/check lock instead
+        # of failing immediately with "repository is already locked" when the
+        # periodic pass happens to hold it (pipeline 221 smoke-test failure).
         command = [
             *self._compose(project, env_file),
             "exec",
@@ -290,7 +293,7 @@ class ResticBackupRestoreRuntimeTest(unittest.TestCase):
             BACKUP_SERVICE,
             "sh",
             "-c",
-            ". /usr/local/bin/cds-restic-env && restic_env_setup && restic "
+            ". /usr/local/bin/cds-restic-env && restic_env_setup && restic --lock-wait 300 "
             + " ".join(args),
         ]
         result = subprocess.run(
