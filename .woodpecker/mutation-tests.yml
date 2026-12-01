@@ -31,7 +31,9 @@ steps:
         if [ "${CI_PIPELINE_EVENT}" = "pull_request" ]; then
           timeout 180 python -m mutmut run
         else
-          python -m mutmut run
+          # weekly cron/manual: cap at 3600s so a runaway mutmut process
+          # fails cleanly instead of being killed by the agent (#1376)
+          timeout 3600 python -m mutmut run
         fi
         rc=$$?
         set -e
@@ -39,7 +41,7 @@ steps:
           exit $$rc
         fi
         if [ $$rc -eq 124 ]; then
-          echo "Kill matrix time-capped on PR run; publishing the partial matrix (weekly run completes the full one)."
+          echo "Kill matrix time-capped; publishing the partial matrix (next weekly run continues the full one)."
         fi
       # Export stats, badge, and results
       - python -m mutmut export-cicd-stats

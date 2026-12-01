@@ -304,5 +304,21 @@ class ImageSecurityScanWorkflowTest(unittest.TestCase):
         self.assertGreater(gate_index, close_index)
 
 
+    def test_woodpecker_build_is_time_capped_and_cleaned_up(self) -> None:
+        # The Woodpecker scan build must be wrapped in timeout 1800s and the
+        # non-cron path must clean up the local scan image and prune dangling
+        # layers, so a hung build fails cleanly instead of being killed by the
+        # agent (#1376).
+        repo_root = Path(__file__).resolve().parent.parent
+        pipeline = (repo_root / ".woodpecker" / "image-security-scan.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("timeout 1800s docker build", pipeline)
+        self.assertIn('docker rmi "cds/', pipeline)
+        self.assertIn("docker system prune -f", pipeline)
+        # cleanup must run on any exit (trap), not only on the success path
+        self.assertIn("trap cleanup EXIT", pipeline)
+
+
 if __name__ == "__main__":
     unittest.main()

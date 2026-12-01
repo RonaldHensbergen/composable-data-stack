@@ -281,7 +281,13 @@ opt-in:
     in `publish-images` additionally go through `skopeo` (Alpine community
     package) from the step container, because the agent daemon's own registry
     request to codeberg.org fails with "unexpected EOF" (pipeline 225) while
-    in-container HTTPS works.
+    in-container HTTPS works. To keep jobs from being killed by the agent
+    (OOM/disk exhaustion, issue #1376), every `docker build` in
+    `publish-images` and `image-security-scan` is wrapped in `timeout 1800s`,
+    each matrix leg cleans up its local scan image (`docker rmi`) and prunes
+    dangling layers (`docker system prune -f`) via an `EXIT` trap so cleanup
+    also runs when the leg fails, and the `mutation-tests`
+    weekly cron is capped at `timeout 3600` (PR runs stay at 180s).
 13. **GitHub is bot-only; Codeberg is canonical for humans.** Human issues and
     PRs are handled on Codeberg. On GitHub, agents only handle issues/PRs not
     authored by `RonaldHensbergen` (bot-created: the agent itself,
