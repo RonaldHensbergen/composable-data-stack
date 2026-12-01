@@ -82,7 +82,7 @@ steps:
       FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
     commands:
       # coreutils: the script uses GNU `date -d '+72 hours'` for SLA deadlines
-      - apk add --no-cache bash jq python3 coreutils
+      - apk add --no-cache bash curl jq python3 coreutils
       - curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
       - docker info >/dev/null
       - . .forgejo/lib/api.sh

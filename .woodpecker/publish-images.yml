@@ -9,8 +9,11 @@
 # Note: the original migration ran daemonless with buildah on the shared
 # agents, but buildah needs unshare(CLONE_NEWUSER)/CAP_SYS_ADMIN, which the
 # unprivileged step containers don't have ("Operation not permitted"), so
-# every publish-images leg failed (pipeline 221); the host daemon on the
-# private docker=true agent is the proven path (same as docker-smoke-test).
+# every publish-images leg failed (pipeline 221). Builds now use the host
+# daemon on the private docker=true agent (same as docker-smoke-test), but
+# registry login/push/digest go through skopeo from the step container:
+# the agent daemon's own registry request to codeberg.org fails with
+# "unexpected EOF" (pipeline 225), while in-container HTTPS works.
 #
 # Migration deltas:
 # - Keyless cosign (GitHub OIDC, issuer token.actions.githubusercontent.com) is
@@ -91,6 +94,12 @@ steps:
       - |
         set -euo pipefail
         apk add --no-cache curl jq
+        # skopeo comes from Alpine's community repo (no GitHub release asset):
+        # registry login/push/digest run via skopeo from this container because
+        # the agent daemon's own request to codeberg.org fails ("unexpected EOF")
+        grep -q /community /etc/apk/repositories || \
+          echo "https://dl-cdn.alpinelinux.org/alpine/v$$(cut -d. -f1,2 /etc/alpine-release)/community" >> /etc/apk/repositories
+        apk add --no-cache skopeo
         docker info >/dev/null
         # tools: trivy v0.75.0, cosign
         curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
@@ -115,7 +124,7 @@ steps:
           extra_tags="-t $$ref:alpine-sha-$${sha12} -t $$ref:alpine-latest"
         fi
 
-        echo "$$REGISTRY_TOKEN" | docker login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
+        echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
         # build all tags; the cds/<name>:scan tag stays local and is only used
         # for the pre-push vulnerability gate via a docker-archive export
         docker build -f "$$dockerfile" \
@@ -145,14 +154,14 @@ steps:
             sleep "$$delay"; delay=$$((delay * 2))
           done
         }
-        retry_push docker push "$$ref:$${prefix}sha-$${sha12}"
-        retry_push docker push "$$ref:$${prefix}latest"
+        retry_push skopeo copy "docker-daemon:$$ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
+        retry_push skopeo copy "docker-daemon:$$ref:$${prefix}latest" "docker://$$ref:$${prefix}latest"
         if [ "$$variant" = "hardened" ]; then
-          retry_push docker push "$$ref:alpine-sha-$${sha12}"
-          retry_push docker push "$$ref:alpine-latest"
+          retry_push skopeo copy "docker-daemon:$$ref:alpine-sha-$${sha12}" "docker://$$ref:alpine-sha-$${sha12}"
+          retry_push skopeo copy "docker-daemon:$$ref:alpine-latest" "docker://$$ref:alpine-latest"
         fi
 
-        digest="$$(docker image inspect "$$ref:$${prefix}sha-$${sha12}" --format '{{index .RepoDigests 0}}' | sed 's/.*@//')"
+        digest="$$(skopeo inspect --format '{{.Digest}}' "docker://$$ref:$${prefix}sha-$${sha12}")"
         if [ -z "$$digest" ] || [ "$$digest" = "<no value>" ]; then
           echo "no digest for $$ref after push; refusing to sign a guessed digest" >&2; exit 1
         fi
@@ -208,6 +217,12 @@ steps:
       - |
         set -euo pipefail
         apk add --no-cache curl jq
+        # skopeo comes from Alpine's community repo (no GitHub release asset):
+        # registry login/push/digest run via skopeo from this container because
+        # the agent daemon's own request to codeberg.org fails ("unexpected EOF")
+        grep -q /community /etc/apk/repositories || \
+          echo "https://dl-cdn.alpinelinux.org/alpine/v$$(cut -d. -f1,2 /etc/alpine-release)/community" >> /etc/apk/repositories
+        apk add --no-cache skopeo
         docker info >/dev/null
         curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
         curl -fsSL https://github.com/sigstore/cosign/releases/download/v3.0.4/cosign-linux-amd64 -o /usr/local/bin/cosign && chmod +x /usr/local/bin/cosign
@@ -241,7 +256,7 @@ steps:
           images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
         esac
 
-        echo "$$DOCKERHUB_TOKEN" | docker login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
+        echo "$$DOCKERHUB_TOKEN" | skopeo login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
         extra_tags=""
         if [ -n "$$alpine_tag" ]; then extra_tags="-t $$ref:$$alpine_tag -t $$ref:$$alpine_latest_tag"; fi
         docker build -f "$$dockerfile" \
@@ -268,15 +283,15 @@ steps:
             sleep "$$delay"; delay=$$((delay * 2))
           done
         }
-        retry_push docker push "$$ref:$$tag"
-        retry_push docker push "$$ref:$$latest_tag"
-        retry_push docker push "$$ref:$${prefix}sha-$${sha12}"
+        retry_push skopeo copy "docker-daemon:$$ref:$$tag" "docker://$$ref:$$tag"
+        retry_push skopeo copy "docker-daemon:$$ref:$$latest_tag" "docker://$$ref:$$latest_tag"
+        retry_push skopeo copy "docker-daemon:$$ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
         if [ -n "$$alpine_tag" ]; then
-          retry_push docker push "$$ref:$$alpine_tag"
-          retry_push docker push "$$ref:$$alpine_latest_tag"
+          retry_push skopeo copy "docker-daemon:$$ref:$$alpine_tag" "docker://$$ref:$$alpine_tag"
+          retry_push skopeo copy "docker-daemon:$$ref:$$alpine_latest_tag" "docker://$$ref:$$alpine_latest_tag"
         fi
 
-        digest="$$(docker image inspect "$$ref:$${prefix}sha-$${sha12}" --format '{{index .RepoDigests 0}}' | sed 's/.*@//')"
+        digest="$$(skopeo inspect --format '{{.Digest}}' "docker://$$ref:$${prefix}sha-$${sha12}")"
         if [ -z "$$digest" ] || [ "$$digest" = "<no value>" ]; then
           echo "no digest for $$ref after push; refusing to sign a guessed digest" >&2; exit 1
         fi

@@ -12,7 +12,7 @@ Codeberg offers:
 | `k8s-e2e.yml` | `.woodpecker/k8s-e2e.yml` | Woodpecker, `docker=true` agent | k3d needs a Docker daemon |
 | `mvp-proof.yml` | `.woodpecker/mvp-proof.yml` + `mvp-proof-runtime.yml` | Woodpecker (runtime half on `docker=true` agent) | runtime proof needs a daemon |
 | `build-python-package.yml` | inlined into `.woodpecker/release.yml`, `pypi.yml`, `testpypi.yml`; docker smoke → `.woodpecker/package-smoke.yml` | Woodpecker | Woodpecker has no reusable workflows / cross-pipeline artifacts |
-| `publish-images.yml` | `.woodpecker/publish-images.yml` + `publish-images-update-fixture.yml` | Woodpecker, `docker=true` agent | host-daemon `docker build` + trivy gate + cosign (buildah needs userns, which step containers lack) |
+| `publish-images.yml` | `.woodpecker/publish-images.yml` + `publish-images-update-fixture.yml` | Woodpecker, `docker=true` agent | host-daemon `docker build` + trivy gate + skopeo push + cosign (buildah needs userns; the agent daemon can't reach codeberg.org, so registry ops run via skopeo in the step container) |
 | `image-security-scan.yml` | `.woodpecker/image-security-scan.yml` | Woodpecker, `docker=true` agent (push legs); cron scans published digests daemonless | trivy; push legs `docker build` + `--input` archive |
 | `trivyignore-audit.yml` | `.woodpecker/trivyignore-audit.yml` | Woodpecker | trivy remote scans of 14 fixture images |
 | `mutation-tests.yml` | `.woodpecker/mutation-tests.yml` | Woodpecker | weekly full matrix exceeds hosted Forgejo runner caps |
@@ -274,7 +274,11 @@ opt-in:
     `unshare(CLONE_NEWUSER)`/CAP_SYS_ADMIN, which Woodpecker's unprivileged
     step containers don't have — every leg failed with "Operation not
     permitted" (pipeline 221) — so they now use the `docker=true` agent's
-    host daemon like the other Docker pipelines.
+    host daemon like the other Docker pipelines. Registry login/push/digest
+    in `publish-images` additionally go through `skopeo` (Alpine community
+    package) from the step container, because the agent daemon's own registry
+    request to codeberg.org fails with "unexpected EOF" (pipeline 225) while
+    in-container HTTPS works.
 13. **GitHub is bot-only; Codeberg is canonical for humans.** Human issues and
     PRs are handled on Codeberg. On GitHub, agents only handle issues/PRs not
     authored by `RonaldHensbergen` (bot-created: the agent itself,
