@@ -132,9 +132,11 @@ Install it on every `docker=true` agent host, e.g.:
 17 * * * * root /usr/local/sbin/wp-janitor.sh --apply --grace 60m --link-dir /woodpecker/w >> /var/log/wp-janitor.log 2>&1
 ```
 
-(copy the script from a repo checkout to `/usr/local/sbin/` first; `--link-dir`
-coordinates with the per-workflow workspace-link watcher of #1362 and reaps
-symlinks whose volume is already gone). Covered by `tests/test_wp_janitor.py`
+(copy the script from a repo checkout to `/usr/local/sbin/` first; `--grace`
+takes bare minutes or with a trailing `m` — `60` and `60m` are equivalent —
+and `--link-dir` coordinates with the per-workflow workspace-link watcher of
+issue #1362 and reaps entries whose volume is already gone, whether they are
+stale symlinks or leftover directories). Covered by `tests/test_wp_janitor.py`
 against a stubbed docker CLI.
 
 ## Secrets / variables to configure
