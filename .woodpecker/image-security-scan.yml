@@ -152,6 +152,16 @@ steps:
           image_key="${IMAGE_NAME}-${IMAGE_VARIANT}"
         fi
 
+        # cleanup on ANY exit (success or failure); skipped on cron, which
+        # scans published digests directly and builds nothing (#1376)
+        cleanup() {
+          if [ "${CI_PIPELINE_EVENT}" != "cron" ]; then
+            docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+            docker system prune -f >/dev/null 2>&1 || true
+          fi
+        }
+        trap cleanup EXIT
+
         scan_input=""
         if [ "${CI_PIPELINE_EVENT}" = "cron" ]; then
           image_ref="$$(python3 - "${IMAGE_NAME}" "${IMAGE_VARIANT}" <<'PY'
@@ -174,7 +184,9 @@ steps:
           case "$$dockerfile" in
             images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
           esac
-          docker build -f "$$dockerfile" -t "cds/$${file_key}:scan" "$$context"
+          # timeout (1800s) so a hung build fails cleanly instead of being
+          # killed by the agent (#1376)
+          timeout 1800s docker build -f "$$dockerfile" -t "cds/$${file_key}:scan" "$$context"
           docker save -o "scan-$${file_key}.tar" "cds/$${file_key}:scan"
           scan_input="--input scan-$${file_key}.tar"
           scan_target="scan-$${file_key}.tar"

@@ -112,6 +112,14 @@ steps:
         sha12="${CI_COMMIT_SHA:0:12}"
         file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
 
+        # cleanup on ANY exit (success or failure) so a failed matrix leg
+        # does not leave its scan image / dangling layers behind (#1376)
+        cleanup() {
+          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+          docker system prune -f >/dev/null 2>&1 || true
+        }
+        trap cleanup EXIT
+
         dockerfile="${IMAGE_DOCKERFILE}"
         context="$$(dirname "$$dockerfile")"
         case "$$dockerfile" in
@@ -126,8 +134,10 @@ steps:
 
         echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
         # build all tags; the cds/<name>:scan tag stays local and is only used
-        # for the pre-push vulnerability gate via a docker-archive export
-        docker build -f "$$dockerfile" \
+        # for the pre-push vulnerability gate via a docker-archive export.
+        # timeout (1800s) so a hung build fails cleanly instead of being
+        # OOM-killed by the agent (#1376)
+        timeout 1800s docker build -f "$$dockerfile" \
           -t "$$ref:$${prefix}sha-$${sha12}" -t "$$ref:$${prefix}latest" $$extra_tags \
           -t "cds/$${file_key}:scan" "$$context"
 
@@ -250,6 +260,14 @@ steps:
         sha12="${CI_COMMIT_SHA:0:12}"
         file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
 
+        # cleanup on ANY exit (success or failure) so a failed matrix leg
+        # does not leave its scan image / dangling layers behind (#1376)
+        cleanup() {
+          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+          docker system prune -f >/dev/null 2>&1 || true
+        }
+        trap cleanup EXIT
+
         dockerfile="${IMAGE_DOCKERFILE}"
         context="$$(dirname "$$dockerfile")"
         case "$$dockerfile" in
@@ -259,7 +277,9 @@ steps:
         echo "$$DOCKERHUB_TOKEN" | skopeo login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
         extra_tags=""
         if [ -n "$$alpine_tag" ]; then extra_tags="-t $$ref:$$alpine_tag -t $$ref:$$alpine_latest_tag"; fi
-        docker build -f "$$dockerfile" \
+        # timeout (1800s) so a hung build fails cleanly instead of being
+        # OOM-killed by the agent (#1376)
+        timeout 1800s docker build -f "$$dockerfile" \
           -t "$$ref:$$tag" -t "$$ref:$$latest_tag" $$extra_tags \
           -t "$$ref:$${prefix}sha-$${sha12}" \
           -t "cds/$${file_key}:scan" "$$context"
