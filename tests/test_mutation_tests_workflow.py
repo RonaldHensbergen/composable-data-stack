@@ -189,6 +189,16 @@ class MutationTestsWorkflowTest(unittest.TestCase):
         # A time-capped matrix (exit 124) is a documented partial, not a failure.
         self.assertIn("$rc -ne 124", run)
 
+    def test_woodpecker_weekly_run_is_time_capped(self) -> None:
+        # The Woodpecker weekly/manual cron must be capped (timeout 3600) so a
+        # runaway mutmut process fails cleanly instead of being killed by the
+        # agent (#1376); PR runs stay at 180s.
+        woodpecker = (_REPO_ROOT / ".woodpecker" / "mutation-tests.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("timeout 180 python -m mutmut run", woodpecker)
+        self.assertIn("timeout 3600 python -m mutmut run", woodpecker)
+
     def test_mutmut_pin_carries_the_torn_meta_cache_fix(self) -> None:
         # The ad hoc pin must not stay on mutmut 3.8.1, whose load() only
         # catches FileNotFoundError and crashes on a torn mutants/*.meta

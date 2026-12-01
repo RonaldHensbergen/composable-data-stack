@@ -595,5 +595,20 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         self.assertIn('docker push "$ref:$alpine_latest_tag"', push_run)
 
 
+    def test_woodpecker_builds_are_time_capped_and_cleaned_up(self) -> None:
+        # Every docker build in the Woodpecker pipeline must be wrapped in
+        # timeout 1800s and each step must clean up its local scan image and
+        # prune dangling layers, so a hung build fails cleanly instead of
+        # being killed by the agent and matrix legs start with a clean daemon
+        # (#1376).
+        repo_root = Path(__file__).resolve().parent.parent
+        pipeline = (repo_root / ".woodpecker" / "publish-images.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertEqual(pipeline.count("timeout 1800s docker build"), 2)
+        self.assertEqual(pipeline.count('docker rmi "cds/'), 2)
+        self.assertEqual(pipeline.count("docker system prune -f"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
