@@ -223,11 +223,11 @@ class WpJanitorTest(unittest.TestCase):
         (self.link_dir / "wp_localtest_default").mkdir()
         os.utime(self.link_dir / "wp_localtest_default", (ts_epoch(120), ts_epoch(120)))
 
-    def _run(self, *args, docker=None):
+    def _run(self, *args, docker=None, link_dir=None):
         env = dict(os.environ)
         env["STUB_STATE"] = str(self.state)
         cmd = ["sh", str(JANITOR), "--docker", str(docker or (self.bin / "docker")),
-               "--link-dir", str(self.link_dir), *args]
+               "--link-dir", str(link_dir or self.link_dir), *args]
         return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
 
     def test_usage_error_exit_2(self):
@@ -339,6 +339,32 @@ class WpJanitorTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.link_dir / "wp_localtest_default"))
         # fresh link (young) is kept
         self.assertTrue(os.path.lexists(self.link_dir / "wp_fresh_default"))
+
+    def test_grace_strips_leading_zeros(self):
+        # dash arithmetic treats leading zeros as octal: "08" would abort and
+        # "010" would silently mean 8 minutes — both must work as decimal
+        for grace in ("08", "010", "060m"):
+            r = self._run("--apply", "--grace", grace)
+            self.assertEqual(r.returncode, 0, f"--grace {grace}: {r.stderr}")
+            calls = (self.state / "calls.log").read_text()
+            self.assertIn("rm c_old_wp", calls, f"--grace {grace}")
+            self.assertIn("builder prune --filter until=", calls)
+
+    def test_link_dir_root_refused(self):
+        r = self._run("--link-dir", "/", docker="/nonexistent/docker")
+        # docker check happens after arg validation, so a usage error wins
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("refusing unsafe --link-dir", r.stderr)
+
+    def test_link_dir_symlink_is_resolved(self):
+        # a symlinked --link-dir must be resolved before reaping, so rm -rf
+        # can never escape through it
+        link_alias = Path(self.tmp.name) / "w-alias"
+        link_alias.symlink_to(self.link_dir)
+        r = self._run("--apply", "--grace", "60", link_dir=link_alias)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.lexists(self.link_dir / "wp_gone_default"))
+        self.assertFalse(os.path.lexists(self.link_dir / "wp_localtest_default"))
 
 
 def ts_epoch(minutes_ago: float) -> int:

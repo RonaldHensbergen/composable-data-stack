@@ -28,7 +28,8 @@ INCLUDE_ALL_COMPOSE=0
 REAPED_PROJECTS=""
 
 usage() {
-    sed -n '2,17p' "$0" >&2
+    # print the header comment (everything after line 1 up to "set -u")
+    awk 'NR > 1 { if ($0 ~ /^set -u/) exit; print }' "$0" >&2
     exit 2
 }
 
@@ -53,6 +54,19 @@ GRACE="${GRACE%[mM]}"
 case "$GRACE" in
     ''|*[!0-9]*) echo "wp-janitor: --grace must be a number of minutes, got '$GRACE_RAW'" >&2; usage ;;
 esac
+# strip leading zeros: dash arithmetic treats them as octal ("08" aborts,
+# "010" would silently mean 8 minutes)
+GRACE="$(printf '%s' "$GRACE" | sed 's/^0*//')"
+[ -n "$GRACE" ] || GRACE=0
+
+if [ -n "$LINK_DIR" ]; then
+    # resolve symlinks so the rm -rf in the link-reaping loop can never
+    # escape through a symlinked --link-dir, and refuse "/" outright
+    LINK_DIR="$(readlink -f -- "$LINK_DIR" 2>/dev/null || printf '%s' "$LINK_DIR")"
+    if [ -z "$LINK_DIR" ] || [ "$LINK_DIR" = "/" ]; then
+        echo "wp-janitor: refusing unsafe --link-dir '$LINK_DIR'" >&2; usage
+    fi
+fi
 
 NOW="$(date +%s)"
 CUTOFF=$((NOW - GRACE * 60))
