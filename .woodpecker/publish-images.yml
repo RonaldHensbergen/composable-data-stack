@@ -126,8 +126,10 @@ steps:
 
         echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
         # build all tags; the cds/<name>:scan tag stays local and is only used
-        # for the pre-push vulnerability gate via a docker-archive export
-        docker build -f "$$dockerfile" \
+        # for the pre-push vulnerability gate via a docker-archive export.
+        # timeout (1800s) so a hung build fails cleanly instead of being
+        # OOM-killed by the agent (#1376)
+        timeout 1800s docker build -f "$$dockerfile" \
           -t "$$ref:$${prefix}sha-$${sha12}" -t "$$ref:$${prefix}latest" $$extra_tags \
           -t "cds/$${file_key}:scan" "$$context"
 
@@ -200,6 +202,11 @@ steps:
         echo "- digest: \`$$digest\`"
         echo "- trust: key-based cosign (COSIGN_PUBLIC_KEY), see docs/ci-codeberg.md"
 
+        # cleanup: remove local scan image and prune dangling layers so the
+        # next matrix leg starts with a clean daemon (#1376)
+        docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+        docker system prune -f >/dev/null 2>&1 || true
+
   - name: publish-dockerhub
     image: docker:29-cli
     environment:
@@ -259,7 +266,9 @@ steps:
         echo "$$DOCKERHUB_TOKEN" | skopeo login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
         extra_tags=""
         if [ -n "$$alpine_tag" ]; then extra_tags="-t $$ref:$$alpine_tag -t $$ref:$$alpine_latest_tag"; fi
-        docker build -f "$$dockerfile" \
+        # timeout (1800s) so a hung build fails cleanly instead of being
+        # OOM-killed by the agent (#1376)
+        timeout 1800s docker build -f "$$dockerfile" \
           -t "$$ref:$$tag" -t "$$ref:$$latest_tag" $$extra_tags \
           -t "$$ref:$${prefix}sha-$${sha12}" \
           -t "cds/$${file_key}:scan" "$$context"
@@ -346,3 +355,8 @@ steps:
             -H "Content-Type: application/json" --data-binary @dh-payload.json >/dev/null \
             && echo "docker hub description updated" || echo "docker hub description update failed (non-fatal)" >&2
         fi
+
+        # cleanup: remove local scan image and prune dangling layers so the
+        # next matrix leg starts with a clean daemon (#1376)
+        docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+        docker system prune -f >/dev/null 2>&1 || true

@@ -174,7 +174,9 @@ steps:
           case "$$dockerfile" in
             images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
           esac
-          docker build -f "$$dockerfile" -t "cds/$${file_key}:scan" "$$context"
+          # timeout (1800s) so a hung build fails cleanly instead of being
+          # killed by the agent (#1376)
+          timeout 1800s docker build -f "$$dockerfile" -t "cds/$${file_key}:scan" "$$context"
           docker save -o "scan-$${file_key}.tar" "cds/$${file_key}:scan"
           scan_input="--input scan-$${file_key}.tar"
           scan_target="scan-$${file_key}.tar"
@@ -204,5 +206,11 @@ steps:
         fi
         if [ "${CI_PIPELINE_EVENT}" = "cron" ]; then
           close_issue_if_clean "$$file_key" "$$image_key" "$$image_ref"
+        fi
+        # cleanup: remove local scan image and prune dangling layers so the
+        # next matrix leg starts with a clean daemon (#1376)
+        if [ "${CI_PIPELINE_EVENT}" != "cron" ]; then
+          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+          docker system prune -f >/dev/null 2>&1 || true
         fi
         exit 0
