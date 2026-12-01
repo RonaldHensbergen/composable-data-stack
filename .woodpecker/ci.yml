@@ -70,8 +70,10 @@ steps:
       # pull_request events (fork PRs).
       FORGEJO_API_URL: https://codeberg.org/api/v1
       FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
-      # check_agent_policy.py parses the PR number from GITHUB_REF
-      GITHUB_REF: refs/pull/${CI_PULL_REQUEST}/head
+      # check_agent_policy.py parses the PR number from GITHUB_REF; Woodpecker
+      # exposes the PR number as CI_COMMIT_PULL_REQUEST (CI_PULL_REQUEST is not
+      # set, which made GITHUB_REF "refs/pull//head" and the label lookup fail)
+      GITHUB_REF: refs/pull/${CI_COMMIT_PULL_REQUEST}/head
     commands:
       - git fetch --quiet origin +refs/heads/${CI_REPO_DEFAULT_BRANCH}:refs/remotes/origin/${CI_REPO_DEFAULT_BRANCH} || true
       - pip install --quiet --upgrade pip && pip install --quiet ".[dev]"
