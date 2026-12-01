@@ -38,7 +38,8 @@ are ported.
 
 Forgejo has no `gh` CLI and no GraphQL API, so CI uses the native
 [**fj**](https://codeberg.org/forgejo-contrib/forgejo-cli) CLI
-(`forgejo-cli` releases, pinned `v0.7.0`) plus a small REST helper library:
+(`forgejo-cli` releases, pinned `v0.7.0`, tarball SHA-256 verified against a
+per-version pin before install) plus a small REST helper library:
 
 - **Forgejo Actions**: the composite action `.forgejo/actions/setup-fj`
   installs the pinned fj binary, writes its `keys.json` into the workspace
