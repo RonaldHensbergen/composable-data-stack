@@ -52,7 +52,7 @@ steps:
       - cds test profiles/local-kubernetes-example/profile.yaml --target helm
 
   - name: vm-up
-    image: docker:27-cli
+    image: docker:29-cli
     commands:
       - mkdir -p .ci-tmp/vm-state
       - |
@@ -79,7 +79,7 @@ steps:
       - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig get nodes -o wide
 
   - name: vm-smoke
-    image: docker:27-cli
+    image: docker:29-cli
     commands:
       - |
         if [ -f .ci-tmp/vm-skip ]; then echo "SKIP: no nested VM cluster"; exit 0; fi
@@ -89,7 +89,7 @@ steps:
       - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig delete pod cds-vm-smoke --wait=false
 
   - name: vm-down
-    image: docker:27-cli
+    image: docker:29-cli
     commands:
       - |
         if [ -f .ci-tmp/vm-skip ]; then exit 0; fi
