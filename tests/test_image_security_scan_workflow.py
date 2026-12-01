@@ -316,6 +316,8 @@ class ImageSecurityScanWorkflowTest(unittest.TestCase):
         self.assertIn("timeout 1800s docker build", pipeline)
         self.assertIn('docker rmi "cds/', pipeline)
         self.assertIn("docker system prune -f", pipeline)
+        # cleanup must run on any exit (trap), not only on the success path
+        self.assertIn("trap cleanup EXIT", pipeline)
 
 
 if __name__ == "__main__":

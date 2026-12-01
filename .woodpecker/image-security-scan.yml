@@ -152,6 +152,16 @@ steps:
           image_key="${IMAGE_NAME}-${IMAGE_VARIANT}"
         fi
 
+        # cleanup on ANY exit (success or failure); skipped on cron, which
+        # scans published digests directly and builds nothing (#1376)
+        cleanup() {
+          if [ "${CI_PIPELINE_EVENT}" != "cron" ]; then
+            docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+            docker system prune -f >/dev/null 2>&1 || true
+          fi
+        }
+        trap cleanup EXIT
+
         scan_input=""
         if [ "${CI_PIPELINE_EVENT}" = "cron" ]; then
           image_ref="$$(python3 - "${IMAGE_NAME}" "${IMAGE_VARIANT}" <<'PY'
@@ -206,11 +216,5 @@ steps:
         fi
         if [ "${CI_PIPELINE_EVENT}" = "cron" ]; then
           close_issue_if_clean "$$file_key" "$$image_key" "$$image_ref"
-        fi
-        # cleanup: remove local scan image and prune dangling layers so the
-        # next matrix leg starts with a clean daemon (#1376)
-        if [ "${CI_PIPELINE_EVENT}" != "cron" ]; then
-          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
-          docker system prune -f >/dev/null 2>&1 || true
         fi
         exit 0

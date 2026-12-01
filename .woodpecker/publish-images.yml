@@ -112,6 +112,14 @@ steps:
         sha12="${CI_COMMIT_SHA:0:12}"
         file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
 
+        # cleanup on ANY exit (success or failure) so a failed matrix leg
+        # does not leave its scan image / dangling layers behind (#1376)
+        cleanup() {
+          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+          docker system prune -f >/dev/null 2>&1 || true
+        }
+        trap cleanup EXIT
+
         dockerfile="${IMAGE_DOCKERFILE}"
         context="$$(dirname "$$dockerfile")"
         case "$$dockerfile" in
@@ -202,11 +210,6 @@ steps:
         echo "- digest: \`$$digest\`"
         echo "- trust: key-based cosign (COSIGN_PUBLIC_KEY), see docs/ci-codeberg.md"
 
-        # cleanup: remove local scan image and prune dangling layers so the
-        # next matrix leg starts with a clean daemon (#1376)
-        docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
-        docker system prune -f >/dev/null 2>&1 || true
-
   - name: publish-dockerhub
     image: docker:29-cli
     environment:
@@ -256,6 +259,14 @@ steps:
         ref="docker.io/$${DOCKERHUB_USERNAME}/${IMAGE_NAME}"
         sha12="${CI_COMMIT_SHA:0:12}"
         file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
+
+        # cleanup on ANY exit (success or failure) so a failed matrix leg
+        # does not leave its scan image / dangling layers behind (#1376)
+        cleanup() {
+          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
+          docker system prune -f >/dev/null 2>&1 || true
+        }
+        trap cleanup EXIT
 
         dockerfile="${IMAGE_DOCKERFILE}"
         context="$$(dirname "$$dockerfile")"
@@ -355,8 +366,3 @@ steps:
             -H "Content-Type: application/json" --data-binary @dh-payload.json >/dev/null \
             && echo "docker hub description updated" || echo "docker hub description update failed (non-fatal)" >&2
         fi
-
-        # cleanup: remove local scan image and prune dangling layers so the
-        # next matrix leg starts with a clean daemon (#1376)
-        docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
-        docker system prune -f >/dev/null 2>&1 || true

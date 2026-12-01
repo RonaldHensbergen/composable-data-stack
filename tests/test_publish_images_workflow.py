@@ -608,6 +608,8 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         self.assertEqual(pipeline.count("timeout 1800s docker build"), 2)
         self.assertEqual(pipeline.count('docker rmi "cds/'), 2)
         self.assertEqual(pipeline.count("docker system prune -f"), 2)
+        # cleanup must run on any exit (trap), not only on the success path
+        self.assertEqual(pipeline.count("trap cleanup EXIT"), 2)
 
 
 if __name__ == "__main__":
