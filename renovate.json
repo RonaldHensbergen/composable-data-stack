@@ -147,6 +147,7 @@
       "datasourceTemplate": "npm",
       "managerFilePatterns": [
         "/^\\.github/workflows/ci\\.yml$/",
+        "/^\\.woodpecker/ci\\.yml$/",
         "/^Makefile$/",
         "/^AGENTS\\.md$/"
       ]
