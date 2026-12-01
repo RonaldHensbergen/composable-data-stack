@@ -33,7 +33,25 @@ case "$arch" in
   aarch64) fj_arch="aarch64" jq_arch="arm64" ;;
   *) echo "setup-fj: unsupported arch $arch" >&2; exit 1 ;;
 esac
+
+# Pinned SHA-256 of the release tarballs, keyed by FJ_VERSION and arch. The
+# release tag is mutable, so the download is only trusted after this check
+# (fails closed under `set -euo pipefail` on mismatch). When FJ_VERSION is
+# bumped (e.g. via Renovate), refresh the hashes by downloading both
+# forgejo-cli-<arch>-linux.tar.gz assets from the new release and recording
+# their sha256 here.
+case "$FJ_VERSION" in
+  v0.7.0)
+    case "$fj_arch" in
+      x86_64)  FJ_SHA256="6803c12eed17bfadb40ba95da2a6ab58f9b4a7dc10eabfe3512fce7e2fe6216f" ;;
+      aarch64) FJ_SHA256="198987908e194704b4a350119596547bc95cd9b6518024d6d02c26f061cfce83" ;;
+    esac
+    ;;
+  *) echo "setup-fj: no pinned SHA-256 for FJ_VERSION $FJ_VERSION" >&2; exit 1 ;;
+esac
+
 curl -fsSL "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/${FJ_VERSION}/forgejo-cli-${fj_arch}-linux.tar.gz" -o /tmp/fj.tar.gz
+echo "$FJ_SHA256  /tmp/fj.tar.gz" | sha256sum -c -
 tar -xzf /tmp/fj.tar.gz -C /tmp
 # /usr/local/bin only helps within this step; the workspace copy below is
 # what later steps see. Tolerate a non-writable /usr/local/bin.
