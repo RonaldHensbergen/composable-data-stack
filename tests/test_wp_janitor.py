@@ -219,12 +219,15 @@ class WpJanitorTest(unittest.TestCase):
         os.utime(self.link_dir / "wp_fresh_default", follow_symlinks=False)  # now
         (self.link_dir / "wp_old_default").symlink_to("/nonexistent/wp_old_default")
         os.utime(self.link_dir / "wp_old_default", follow_symlinks=False)  # fresh link to removed volume
+        # stale link *directory* (seen on rootless hosts): volume gone, old
+        (self.link_dir / "wp_localtest_default").mkdir()
+        os.utime(self.link_dir / "wp_localtest_default", (ts_epoch(120), ts_epoch(120)))
 
-    def _run(self, *args, docker=None):
+    def _run(self, *args, docker=None, link_dir=None):
         env = dict(os.environ)
         env["STUB_STATE"] = str(self.state)
         cmd = ["sh", str(JANITOR), "--docker", str(docker or (self.bin / "docker")),
-               "--link-dir", str(self.link_dir), *args]
+               "--link-dir", str(link_dir or self.link_dir), *args]
         return subprocess.run(cmd, capture_output=True, text=True, env=env, timeout=60)
 
     def test_usage_error_exit_2(self):
@@ -245,7 +248,7 @@ class WpJanitorTest(unittest.TestCase):
         self.assertIn("[dry-run] would rm c_old_compose", out)
         self.assertIn("[dry-run] would volume rm wp_old_default", out)
         self.assertIn("[dry-run] would prune 2 dangling image(s)", out)
-        self.assertIn("[dry-run] would rm link", out)
+        self.assertIn("[dry-run] would rm -rf link", out)
         # nothing young/running/agent-related
         for kept in ("c_young_wp", "c_running_wp", "wp-agent", "c_old_compose2",
                      "c_manual", "mvp_data",
@@ -304,6 +307,64 @@ class WpJanitorTest(unittest.TestCase):
             self.assertNotIn("rm c_old_wp", content)
             self.assertNotIn("volume rm wp_old_default", content)
         self.assertTrue((self.state / "containers" / "c_old_wp.status").exists())
+
+    def test_grace_accepts_trailing_m(self):
+        # the docs/CHANGELOG cron example passes "--grace 60m"; must behave
+        # exactly like the bare-number form (issue #1365)
+        r = self._run("--apply", "--grace", "60m")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = (self.state / "calls.log").read_text()
+        self.assertIn("rm c_old_wp", calls)
+        self.assertIn("volume rm wp_old_default", calls)
+        self.assertIn("builder prune --filter until=60m", calls)
+        self.assertFalse(os.path.lexists(self.link_dir / "wp_gone_default"))
+
+    def test_grace_rejects_non_numeric(self):
+        for bad in ("abc", "60x", "m"):
+            r = self._run("--grace", bad)
+            self.assertEqual(r.returncode, 2, f"--grace {bad!r} should be a usage error")
+            self.assertIn("--grace must be a number of minutes", r.stderr)
+
+    def test_stale_link_directory_is_reaped(self):
+        # dry-run announces but does not remove the stale link directory
+        r = self._run("--grace", "60")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[dry-run] would rm -rf link", r.stdout)
+        self.assertIn("wp_localtest_default", r.stdout)
+        self.assertTrue((self.link_dir / "wp_localtest_default").is_dir())
+        # apply removes both the stale symlink and the stale directory
+        r = self._run("--apply", "--grace", "60")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.lexists(self.link_dir / "wp_gone_default"))
+        self.assertFalse(os.path.lexists(self.link_dir / "wp_localtest_default"))
+        # fresh link (young) is kept
+        self.assertTrue(os.path.lexists(self.link_dir / "wp_fresh_default"))
+
+    def test_grace_strips_leading_zeros(self):
+        # dash arithmetic treats leading zeros as octal: "08" would abort and
+        # "010" would silently mean 8 minutes — both must work as decimal
+        for grace in ("08", "010", "060m"):
+            r = self._run("--apply", "--grace", grace)
+            self.assertEqual(r.returncode, 0, f"--grace {grace}: {r.stderr}")
+            calls = (self.state / "calls.log").read_text()
+            self.assertIn("rm c_old_wp", calls, f"--grace {grace}")
+            self.assertIn("builder prune --filter until=", calls)
+
+    def test_link_dir_root_refused(self):
+        r = self._run("--link-dir", "/", docker="/nonexistent/docker")
+        # docker check happens after arg validation, so a usage error wins
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("refusing unsafe --link-dir", r.stderr)
+
+    def test_link_dir_symlink_is_resolved(self):
+        # a symlinked --link-dir must be resolved before reaping, so rm -rf
+        # can never escape through it
+        link_alias = Path(self.tmp.name) / "w-alias"
+        link_alias.symlink_to(self.link_dir)
+        r = self._run("--apply", "--grace", "60", link_dir=link_alias)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(os.path.lexists(self.link_dir / "wp_gone_default"))
+        self.assertFalse(os.path.lexists(self.link_dir / "wp_localtest_default"))
 
 
 def ts_epoch(minutes_ago: float) -> int:

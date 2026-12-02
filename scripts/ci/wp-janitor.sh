@@ -14,6 +14,7 @@
 #
 # usage: wp-janitor.sh [--apply] [--grace MINUTES] [--link-dir /woodpecker/w]
 #                      [--docker /usr/bin/docker] [--prune-unused-images]
+#        --grace takes bare minutes ("60") or with a trailing "m" ("60m")
 # exit:  0 ok (also when docker is missing, with a logged error — fail-soft for cron)
 #        2 usage error
 set -u
@@ -27,7 +28,8 @@ INCLUDE_ALL_COMPOSE=0
 REAPED_PROJECTS=""
 
 usage() {
-    sed -n '2,16p' "$0" >&2
+    # print the header comment (everything after line 1 up to "set -u")
+    awk 'NR > 1 { if ($0 ~ /^set -u/) exit; print }' "$0" >&2
     exit 2
 }
 
@@ -44,6 +46,27 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+
+# Accept both "60" and "60m" (the docs cron example uses "60m"); a trailing
+# "m" would otherwise abort dash's arithmetic with "Illegal number: 60m".
+GRACE_RAW="$GRACE"
+GRACE="${GRACE%[mM]}"
+case "$GRACE" in
+    ''|*[!0-9]*) echo "wp-janitor: --grace must be a number of minutes, got '$GRACE_RAW'" >&2; usage ;;
+esac
+# strip leading zeros: dash arithmetic treats them as octal ("08" aborts,
+# "010" would silently mean 8 minutes)
+GRACE="$(printf '%s' "$GRACE" | sed 's/^0*//')"
+[ -n "$GRACE" ] || GRACE=0
+
+if [ -n "$LINK_DIR" ]; then
+    # resolve symlinks so the rm -rf in the link-reaping loop can never
+    # escape through a symlinked --link-dir, and refuse "/" outright
+    LINK_DIR="$(readlink -f -- "$LINK_DIR" 2>/dev/null || printf '%s' "$LINK_DIR")"
+    if [ -z "$LINK_DIR" ] || [ "$LINK_DIR" = "/" ]; then
+        echo "wp-janitor: refusing unsafe --link-dir '$LINK_DIR'" >&2; usage
+    fi
+fi
 
 NOW="$(date +%s)"
 CUTOFF=$((NOW - GRACE * 60))
@@ -168,10 +191,15 @@ if [ -n "$LINK_DIR" ] && [ -d "$LINK_DIR" ]; then
         mtime="$(stat -c %Y "$link" 2>/dev/null || true)"
         [ -n "$mtime" ] || continue
         if [ "$mtime" -lt "$CUTOFF" ]; then
+            # rm -rf: entries here can be stale symlinks OR directories left
+            # behind on rootless hosts; both are reaped. Scoped to LINK_DIR
+            # because we only iterate its direct children, and rm never
+            # follows symlinks, so link targets outside LINK_DIR are safe.
             if [ "$APPLY" -eq 1 ]; then
-                rm "$link" && log "removed: link $link (volume $vol gone)"
+                rm -rf -- "$link" && log "removed: link $link (volume $vol gone)" \
+                    || log "WARN: rm -rf $link failed (volume $vol gone)"
             else
-                log "[dry-run] would rm link $link (volume $vol gone)"
+                log "[dry-run] would rm -rf link $link (volume $vol gone)"
             fi
             REMOVED=$((REMOVED + 1))
         else
