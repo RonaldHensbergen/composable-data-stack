@@ -3,6 +3,11 @@
 # service containers only run here (Woodpecker services start per pipeline).
 # In Woodpecker, services are reachable under their service name, so the
 # CDS_IT_* URIs use `postgres`/`mysql` instead of 127.0.0.1.
+#
+# The service containers run with CI-sized memory profiles (issue #1373):
+# on the shared agent host the default mysqld footprint (performance_schema,
+# 128M InnoDB buffer pool, X plugin) got the mysql container OOM-killed
+# (exit 137), failing the step with "services not ready".
 
 when:
   - event: [push, pull_request]
@@ -18,6 +23,12 @@ services:
       POSTGRES_USER: ituser
       POSTGRES_PASSWORD: itpass
       POSTGRES_DB: itdb
+    # Woodpecker turns service `commands` into a shell script (one list item
+    # per line) and replaces the image ENTRYPOINT with it, so the entrypoint
+    # must be invoked on a single line with its arguments — a bare `postgres`
+    # line runs as root and the server refuses to start.
+    commands:
+      - docker-entrypoint.sh postgres -c shared_buffers=32MB -c max_connections=50
   mysql:
     image: mysql:26
     environment:
@@ -25,6 +36,14 @@ services:
       MYSQL_DATABASE: itdb
       MYSQL_USER: ituser
       MYSQL_PASSWORD: itpass
+    # CI-sized mysqld profile (issue #1373): keep RSS well under the shared
+    # agent's memory budget so the host OOM killer does not SIGKILL the
+    # container (exit 137). performance_schema and the X plugin are the two
+    # biggest consumers and are unused by these tests.
+    # Single line, same reason as postgres above (shell word-splitting gives
+    # docker-entrypoint.sh the correct argv).
+    commands:
+      - docker-entrypoint.sh mysqld --performance_schema=OFF --mysqlx=OFF --innodb_buffer_pool_size=32M --innodb_log_buffer_size=4M --max_connections=32 --table_open_cache=64 --tmp_table_size=8M --max_heap_table_size=8M --thread_cache_size=4 --skip-name-resolve
 
 steps:
   - name: cds-runtime-tests
@@ -33,19 +52,46 @@ steps:
       CDS_IT_POSTGRES_URI: postgresql+psycopg2://ituser:itpass@postgres:5432/itdb
       CDS_IT_MYSQL_URI: mysql+pymysql://ituser:itpass@mysql:3306/itdb
     commands:
-      # wait for both services to accept connections (Woodpecker services
-      # have no health-check gate)
-      - |
-        # POSIX sh has no /dev/tcp; probe with python3 instead
-        for i in $$(seq 1 60); do
-          python3 -c 'import socket; socket.create_connection(("postgres", 5432), 2).close()' 2>/dev/null && pg=ok || pg=""
-          python3 -c 'import socket; socket.create_connection(("mysql", 3306), 2).close()' 2>/dev/null && my=ok || my=""
-          [ -n "$$pg" ] && [ -n "$$my" ] && break
-          sleep 2
-        done
-        [ -n "$$pg" ] && [ -n "$$my" ] || { echo "services not ready" >&2; exit 1; }
       - python -m pip install --quiet --upgrade pip
       - pip install --quiet ".[test]" psycopg2-binary pymysql
+      # Wait until both services accept authenticated connections (Woodpecker
+      # services have no health-check gate, and a bare TCP connect succeeds
+      # while mysqld is still initializing). Deadline-based so a killed
+      # service container fails the step instead of hanging forever.
+      - |
+        python3 - <<'PYEOF'
+        import os
+        import sys
+        import time
+        from urllib.parse import urlsplit
+
+        import psycopg2
+        import pymysql
+
+        def check(uri, scheme, module):
+            u = urlsplit(uri.replace(scheme, module, 1))
+            kwargs = dict(host=u.hostname, port=u.port, user=u.username,
+                          password=u.password, connect_timeout=3)
+            if module == "postgresql":
+                conn = psycopg2.connect(dbname=u.path.lstrip("/"), **kwargs)
+            else:
+                conn = pymysql.connect(database=u.path.lstrip("/"), **kwargs)
+            conn.close()
+
+        deadline = time.monotonic() + 180
+        while time.monotonic() < deadline:
+            try:
+                check(os.environ["CDS_IT_POSTGRES_URI"], "postgresql+psycopg2", "postgresql")
+                check(os.environ["CDS_IT_MYSQL_URI"], "mysql+pymysql", "mysql")
+                print("services ready")
+                break
+            except Exception as exc:
+                print("waiting for services:", exc)
+                time.sleep(2)
+        else:
+            print("services not ready", file=sys.stderr)
+            sys.exit(1)
+        PYEOF
       - python -m unittest tests.test_cds_runtime_backends -v
       # Build the cds-runtime wheel (exact-pinned like build-python-package)
       - python -m pip install --quiet build==1.6.1

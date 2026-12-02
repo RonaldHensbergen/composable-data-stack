@@ -7,7 +7,7 @@ Codeberg offers:
 
 | GitHub workflow | New location | System | Why |
 | --- | --- | --- | --- |
-| `ci.yml` | `.woodpecker/ci.yml` (+ `ci-runtime.yml`) | Woodpecker | needs service containers (postgres/mysql) and >10 min; linux/amd64 only, so the macos/windows test legs were dropped |
+| `ci.yml` | `.woodpecker/ci.yml` (+ `ci-runtime.yml`) | Woodpecker | needs service containers (postgres/mysql, started with CI-sized memory profiles so the shared agent's OOM killer does not reap them — issue #1373) and >10 min; linux/amd64 only, so the macos/windows test legs were dropped |
 | `docker-smoke-test.yml` | `.woodpecker/docker-smoke-test.yml` | Woodpecker, `docker=true` agent | needs a Docker daemon |
 | `k8s-e2e.yml` | `.woodpecker/k8s-e2e.yml` | Woodpecker, `docker=true` agent | k3d needs a Docker daemon |
 | `mvp-proof.yml` | `.woodpecker/mvp-proof.yml` + `mvp-proof-runtime.yml` | Woodpecker (runtime half on `docker=true` agent) | runtime proof needs a daemon |
