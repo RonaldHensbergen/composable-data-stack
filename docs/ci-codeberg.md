@@ -148,7 +148,7 @@ Woodpecker repo secrets (ci.codeberg.org → repo → Settings → Secrets):
 
 | Secret | Used by | Notes |
 | --- | --- | --- |
-| `codeberg_token` | `fj` login + REST helpers in Woodpecker pipelines (issue filing, releases, PRs) + registry login for `codeberg.org` | Codeberg access token with `read:user`, `read:issue,write:issue`, `read:repository,write:repository` **plus `read:package,write:package`** (needed to push images to the Codeberg package registry) |
+| `codeberg_token` | `fj` login + REST helpers in Woodpecker pipelines (issue filing, releases, PRs) + registry login for `codeberg.org` + `RENOVATE_TOKEN` in `renovate.yml` | Codeberg access token with `read:user`, `read:issue,write:issue`, `read:repository,write:repository` **plus `read:package,write:package`** (needed to push images to the Codeberg package registry) |
 | ~~`sonar_token`~~ | — | intentionally **not** set: the sonarcloud step was removed from `ci.yml` (SonarCloud binds GitHub/GitLab ALMs only, and a missing secret would fail every push pipeline). Replaced by the OSS code-analysis stack in #1362 |
 | `dockerhub_username` / `dockerhub_token` | `publish-images.yml` | Docker Hub **access token** (Account Settings → Security), not the account password; replaces `RONALDSOEVEREIN_LOGIN` |
 | `cosign_private_key` / `cosign_password` / `cosign_public_key` | `publish-images.yml` | `cosign generate-key-pair`; replaces keyless OIDC signing |
@@ -174,6 +174,7 @@ Woodpecker cron jobs to create in repo settings (each maps to a
 | `issue-project-order-sweep` | `*/20 * * * *` | issue-project-order |
 | `release-tag-reminder-daily` | `43 8 * * *` | release-tag-reminder |
 | `version-bump-weekly` | `0 9 * * 1` | version-bump |
+| `renovate-weekly` | `27 5 * * 1` | renovate |
 
 Schedules match the original GitHub/Forgejo cron times. The automation
 pipelines also accept `manual` events, so they can be triggered from the
@@ -244,8 +245,12 @@ opt-in:
    `scripts/render_support_notice.py` hardcode github.com URLs;
    `docs/*.md` reference workflow paths.
 8. **Dependabot** (`.github/dependabot.yml`) does not run on Codeberg; the repo
-   already has `renovate.json` — run Renovate on Codeberg (e.g. via a
-   Woodpecker cron pipeline or a Forgejo app).
+   already has `renovate.json` — Renovate now runs on Codeberg as the Woodpecker
+   cron pipeline `.woodpecker/renovate.yml` (weekly `renovate-weekly` + manual,
+   platform `forgejo` against `https://codeberg.org/api/v1`, authenticated with
+   the existing `codeberg_token` secret, image pinned to the same renovate
+   version as the `lint-node` self-pin) (issue #1380). Delete
+   `.github/dependabot.yml` once Renovate has produced its first update PRs.
 9. **Branch protection / required checks** must be reconfigured on Codeberg to
    the Woodpecker check names (ci.codeberg.org reports commit statuses).
 10. The two AI-audit workflows are paused (see `.forgejo/paused-workflows/`).

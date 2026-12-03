@@ -1,0 +1,30 @@
+# Renovate on Codeberg — dependency-update PRs after the GitHub migration
+# (issue #1380). `.github/dependabot.yml` does not run on Codeberg (see
+# docs/ci-codeberg.md, follow-up 8), so Renovate takes over using the
+# repo's existing renovate.json (validated in lint by `make lint-renovate`,
+# renovate-config-validator --strict).
+#
+# Weekly (cron `renovate-weekly`, 27 5 * * 1, register at ci.codeberg.org)
+# plus manual. Codeberg runs Forgejo, so Renovate uses platform `forgejo`
+# with the codeberg.org API endpoint, authenticated by the existing
+# `codeberg_token` Woodpecker secret (already carries read:repository,
+# write:repository and the issue scopes) — no new secret needed. The image
+# tag is pinned to the same renovate version as the `npx --package
+# renovate@45.1.1` self-pin in .woodpecker/ci.yml.
+
+when:
+  - event: cron
+    cron: renovate-weekly
+  - event: manual
+
+steps:
+  - name: renovate
+    image: renovate/renovate:45.1.1
+    environment:
+      RENOVATE_PLATFORM: forgejo
+      RENOVATE_ENDPOINT: https://codeberg.org/api/v1
+      RENOVATE_TOKEN:
+        from_secret: codeberg_token
+      RENOVATE_GIT_AUTHOR: cds-ci[bot] <cds-ci[bot]@noreply.codeberg.org>
+      RENOVATE_ONBOARDING: "false"
+      LOG_LEVEL: info
