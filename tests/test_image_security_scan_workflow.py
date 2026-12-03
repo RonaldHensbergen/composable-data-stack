@@ -304,20 +304,24 @@ class ImageSecurityScanWorkflowTest(unittest.TestCase):
         self.assertGreater(gate_index, close_index)
 
 
-    def test_woodpecker_build_is_time_capped_and_cleaned_up(self) -> None:
-        # The Woodpecker scan build must be wrapped in timeout 1800s and the
-        # non-cron path must clean up the local scan image and prune dangling
-        # layers, so a hung build fails cleanly instead of being killed by the
-        # agent (#1376).
+    def test_woodpecker_pipeline_is_daemonless_and_time_capped(self) -> None:
+        # Since #1379 the Woodpecker pipeline must not mount the host docker
+        # socket (no volumes:, no docker=true label); push legs build with the
+        # kaniko executor wrapped in timeout 1800s and scan the resulting
+        # docker-archive tar with trivy --input (#1376).
         repo_root = Path(__file__).resolve().parent.parent
         pipeline = (repo_root / ".woodpecker" / "image-security-scan.yml").read_text(
             encoding="utf-8"
         )
-        self.assertIn("timeout 1800s docker build", pipeline)
-        self.assertIn('docker rmi "cds/', pipeline)
-        self.assertIn("docker system prune -f", pipeline)
-        # cleanup must run on any exit (trap), not only on the success path
-        self.assertIn("trap cleanup EXIT", pipeline)
+        doc = yaml.safe_load(pipeline)
+        self.assertNotIn("volumes", doc)
+        self.assertNotIn("labels", doc)
+        self.assertNotIn("docker build", pipeline)
+        self.assertNotIn("/var/run/docker.sock", pipeline)
+        self.assertIn("gcr.io/kaniko-project/executor:", pipeline)
+        self.assertIn("timeout 1800s scripts/ci/kaniko-build.sh", pipeline)
+        self.assertIn("--no-push --tar-path", pipeline)
+        self.assertIn("--input scan-", pipeline)
 
 
 if __name__ == "__main__":

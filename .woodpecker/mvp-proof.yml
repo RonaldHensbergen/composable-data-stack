@@ -1,11 +1,12 @@
 # MVP CI Proof — validate/render half, migrated from
-# .github/workflows/mvp-proof.yml (the runtime half is mvp-proof-runtime.yml,
-# which needs a Docker daemon and runs on a `docker=true` self-hosted agent).
+# .github/workflows/mvp-proof.yml. Since #1379 the runtime half (formerly
+# mvp-proof-runtime.yml, needed a Docker daemon) runs daemonless inside a
+# qemu VM in .woodpecker/k8s-e2e-vm.yml.
 
 when:
   - event: [push, pull_request]
     branch: ${CI_REPO_DEFAULT_BRANCH}
-    path: ["cli/**", "images/**", "modules/**", "modules-experimental/**", "profiles/**", "cli/resources/**", "shared/**", "tests/test_compose_runtime_smoke.py", "workdirs/**", ".woodpecker/mvp-proof.yml", ".woodpecker/mvp-proof-runtime.yml"]
+    path: ["cli/**", "images/**", "modules/**", "modules-experimental/**", "profiles/**", "cli/resources/**", "shared/**", "tests/test_compose_runtime_smoke.py", "workdirs/**", ".woodpecker/mvp-proof.yml", ".woodpecker/k8s-e2e-vm.yml"]
   - event: cron
     cron: mvp-proof-weekly
   - event: manual

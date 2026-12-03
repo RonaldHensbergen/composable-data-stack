@@ -1,19 +1,17 @@
 # Publish Signed Images — migrated from .github/workflows/publish-images.yml.
 #
-# Runs on the self-hosted `docker=true` agent using the host Docker daemon
-# (socket mounted in; see docs/ci-codeberg.md):
-# build -> docker save -> trivy gate on the archive -> push tags ->
-# digest -> cosign sign/attest -> verify. The weekly cron must be registered
-# as a cron job named `publish-images-weekly` at ci.codeberg.org.
-#
-# Note: the original migration ran daemonless with buildah on the shared
-# agents, but buildah needs unshare(CLONE_NEWUSER)/CAP_SYS_ADMIN, which the
-# unprivileged step containers don't have ("Operation not permitted"), so
-# every publish-images leg failed (pipeline 221). Builds now use the host
-# daemon on the private docker=true agent (same as docker-smoke-test), but
-# registry login/push/digest go through skopeo from the step container:
-# the agent daemon's own registry request to codeberg.org fails with
-# "unexpected EOF" (pipeline 225), while in-container HTTPS works.
+# Daemonless since #1379: no host docker socket is mounted (root-level
+# `volumes:` needs the server-side Trusted > Volumes flag, which repo admins
+# cannot even set on ci.codeberg.org). Builds run with the kaniko executor
+# (daemonless, no user namespaces needed — buildah/rootless podman do not
+# work on the unprivileged shared agents), which also works in a plain step
+# container on the shared agents, so this pipeline no longer needs the
+# self-hosted `docker=true` agent:
+# build (kaniko --no-push --tar-path) -> trivy gate on the tar -> skopeo
+# copy docker-archive -> docker:// (codeberg.org) -> skopeo copy
+# docker:// -> docker:// (docker.io) -> digest -> cosign sign/attest ->
+# verify. The weekly cron must be registered as a cron job named
+# `publish-images-weekly` at ci.codeberg.org.
 #
 # Migration deltas:
 # - Keyless cosign (GitHub OIDC, issuer token.actions.githubusercontent.com) is
@@ -24,7 +22,7 @@
 #   trust root — update them to the key-based trust root (see docs/ci-codeberg.md).
 # - docker/setup-buildx-action, docker/login-action, aquasecurity/trivy-action,
 #   sigstore/cosign-installer, peter-evans/dockerhub-description are replaced
-#   by the docker CLI + trivy/cosign binaries + curl.
+#   by the kaniko executor + trivy/cosign/skopeo binaries + curl.
 # - Registries: codeberg.org (Forgejo package registry, the ghcr.io equivalent)
 #   + docker.io. The codeberg.org login uses the codeberg_token PAT, which must
 #   have the write:package scope. Secrets: codeberg_token, dockerhub_username,
@@ -38,12 +36,6 @@ when:
     branch: ${CI_REPO_DEFAULT_BRANCH}
     path: ["images/**", ".woodpecker/publish-images.yml", ".woodpecker/publish-images-update-fixture.yml"]
   - event: manual
-
-labels:
-  docker: "true"
-
-volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
 
 # Woodpecker 3 matrix: axes are string lists; structured combinations go in `include:`
 matrix:
@@ -71,8 +63,11 @@ matrix:
       IMAGE_DOCKERFILE: images/restic/Dockerfile
 
 steps:
-  - name: publish-codeberg
-    image: docker:29-cli
+  # Daemonless build: kaniko writes the image to a docker-archive tar in the
+  # workspace (shared with the next steps) and does not push yet, so the
+  # trivy gate below still runs BEFORE anything is published.
+  - name: build
+    image: gcr.io/kaniko-project/executor:v1.24.0-debug
     environment:
       # Step-level environment (not a root `variables:` list): Woodpecker only
       # injects step `environment` entries into the step's runtime env, so the
@@ -81,6 +76,41 @@ steps:
       # `$$REGISTRY_USER` unbound under `set -u` (pipeline 39 failure).
       REGISTRY: codeberg.org
       # login user for the codeberg.org registry (owner of the codeberg_token PAT)
+      REGISTRY_USER: RonaldHensbergen
+      REGISTRY_TOKEN:
+        from_secret: codeberg_token
+    commands:
+      - |
+        set -eu
+        # kaniko registry auth without a volume mount: write config.json into
+        # the executor image's own /kaniko dir (busybox base64, no jq here)
+        auth="$$(printf '%s:%s' "$$REGISTRY_USER" "$$REGISTRY_TOKEN" | base64)"
+        export KANIKO_DOCKER_CONFIG_JSON="{\"auths\":{\"$$REGISTRY\":{\"auth\":\"$$auth\"}}}"
+
+        owner="$$(echo "${CI_REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
+        ref="$$REGISTRY/$${owner}/cds-${IMAGE_NAME}"
+        variant="${IMAGE_VARIANT}"; prefix=""
+        if [ -n "$$variant" ] && [ "$$variant" != "base" ]; then prefix="$${variant}-"; fi
+        sha12="${CI_COMMIT_SHA:0:12}"
+        file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
+
+        dockerfile="${IMAGE_DOCKERFILE}"
+        context="$$(dirname "$$dockerfile")"
+        case "$$dockerfile" in
+          images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
+        esac
+
+        # timeout (1800s) so a hung build fails cleanly instead of being
+        # OOM-killed by the agent (#1376)
+        timeout 1800s scripts/ci/kaniko-build.sh \
+          --dockerfile "$$dockerfile" --context "$$context" \
+          --destination "$$ref:$${prefix}sha-$${sha12}" \
+          --no-push --tar-path "scan-$${file_key}.tar"
+
+  - name: gate-publish-codeberg
+    image: docker:29-cli
+    environment:
+      REGISTRY: codeberg.org
       REGISTRY_USER: RonaldHensbergen
       REGISTRY_TOKEN:
         from_secret: codeberg_token
@@ -94,13 +124,12 @@ steps:
       - |
         set -euo pipefail
         apk add --no-cache curl jq
-        # skopeo comes from Alpine's community repo (no GitHub release asset):
-        # registry login/push/digest run via skopeo from this container because
-        # the agent daemon's own request to codeberg.org fails ("unexpected EOF")
+        # skopeo comes from Alpine's community repo (no GitHub release asset);
+        # registry login/push/digest run via skopeo from this container (no
+        # daemon needed: docker-archive / docker:// transports)
         grep -q /community /etc/apk/repositories || \
           echo "https://dl-cdn.alpinelinux.org/alpine/v$$(cut -d. -f1,2 /etc/alpine-release)/community" >> /etc/apk/repositories
         apk add --no-cache skopeo
-        docker info >/dev/null
         # tools: trivy v0.75.0, cosign
         curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
         curl -fsSL https://github.com/sigstore/cosign/releases/download/v3.0.4/cosign-linux-amd64 -o /usr/local/bin/cosign && chmod +x /usr/local/bin/cosign
@@ -111,40 +140,13 @@ steps:
         if [ -n "$$variant" ] && [ "$$variant" != "base" ]; then prefix="$${variant}-"; fi
         sha12="${CI_COMMIT_SHA:0:12}"
         file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
-
-        # cleanup on ANY exit (success or failure) so a failed matrix leg
-        # does not leave its scan image / dangling layers behind (#1376)
-        cleanup() {
-          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
-          docker system prune -f >/dev/null 2>&1 || true
-        }
-        trap cleanup EXIT
-
-        dockerfile="${IMAGE_DOCKERFILE}"
-        context="$$(dirname "$$dockerfile")"
-        case "$$dockerfile" in
-          images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
-        esac
-
-        # POSIX sh: no arrays — collect extra tags in a string (word-split on use)
-        extra_tags=""
-        if [ "$$variant" = "hardened" ]; then
-          extra_tags="-t $$ref:alpine-sha-$${sha12} -t $$ref:alpine-latest"
-        fi
+        scan_tar="scan-$${file_key}.tar"
 
         echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
-        # build all tags; the cds/<name>:scan tag stays local and is only used
-        # for the pre-push vulnerability gate via a docker-archive export.
-        # timeout (1800s) so a hung build fails cleanly instead of being
-        # OOM-killed by the agent (#1376)
-        timeout 1800s docker build -f "$$dockerfile" \
-          -t "$$ref:$${prefix}sha-$${sha12}" -t "$$ref:$${prefix}latest" $$extra_tags \
-          -t "cds/$${file_key}:scan" "$$context"
 
         # gate: scan the exact image about to be published, BEFORE any push
-        docker save -o scan.tar "cds/$${file_key}:scan"
         set +e
-        trivy image --quiet --input scan.tar --scanners vuln --severity HIGH,CRITICAL \
+        trivy image --quiet --input "$$scan_tar" --scanners vuln --severity HIGH,CRITICAL \
           --ignore-unfixed --ignorefile .trivyignore --format table --output "gate-$${file_key}.txt"
         gate_rc=$$?
         set -e
@@ -154,7 +156,8 @@ steps:
           exit 1
         fi
 
-        # push with retry (transient registry errors: "unknown blob", 504s)
+        # push all tags from the gated tar (retry: transient registry errors
+        # like "unknown blob", 504s)
         retry_push() {
           local attempts=4 delay=10 n=0
           until "$$@"; do
@@ -164,11 +167,11 @@ steps:
             sleep "$$delay"; delay=$$((delay * 2))
           done
         }
-        retry_push skopeo copy "docker-daemon:$$ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
-        retry_push skopeo copy "docker-daemon:$$ref:$${prefix}latest" "docker://$$ref:$${prefix}latest"
+        retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:$${prefix}sha-$${sha12}"
+        retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:$${prefix}latest"
         if [ "$$variant" = "hardened" ]; then
-          retry_push skopeo copy "docker-daemon:$$ref:alpine-sha-$${sha12}" "docker://$$ref:alpine-sha-$${sha12}"
-          retry_push skopeo copy "docker-daemon:$$ref:alpine-latest" "docker://$$ref:alpine-latest"
+          retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:alpine-sha-$${sha12}"
+          retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:alpine-latest"
         fi
 
         digest="$$(skopeo inspect --format '{{.Digest}}' "docker://$$ref:$${prefix}sha-$${sha12}")"
@@ -181,7 +184,7 @@ steps:
         # sign (key-based) + attestations + verify
         export COSIGN_PRIVATE_KEY COSIGN_PASSWORD
         cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$$digest"
-        trivy image --quiet --input scan.tar --format cyclonedx --output sbom.json
+        trivy image --quiet --input "$$scan_tar" --format cyclonedx --output sbom.json
         cosign attest --yes --key env://COSIGN_PRIVATE_KEY --predicate sbom.json --type cyclonedx "$$digest"
         cat > provenance.json <<EOF
         {
@@ -213,6 +216,10 @@ steps:
   - name: publish-dockerhub
     image: docker:29-cli
     environment:
+      REGISTRY: codeberg.org
+      REGISTRY_USER: RonaldHensbergen
+      REGISTRY_TOKEN:
+        from_secret: codeberg_token
       DOCKERHUB_USERNAME:
         from_secret: dockerhub_username
       DOCKERHUB_TOKEN:
@@ -227,13 +234,9 @@ steps:
       - |
         set -euo pipefail
         apk add --no-cache curl jq
-        # skopeo comes from Alpine's community repo (no GitHub release asset):
-        # registry login/push/digest run via skopeo from this container because
-        # the agent daemon's own request to codeberg.org fails ("unexpected EOF")
         grep -q /community /etc/apk/repositories || \
           echo "https://dl-cdn.alpinelinux.org/alpine/v$$(cut -d. -f1,2 /etc/alpine-release)/community" >> /etc/apk/repositories
         apk add --no-cache skopeo
-        docker info >/dev/null
         curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
         curl -fsSL https://github.com/sigstore/cosign/releases/download/v3.0.4/cosign-linux-amd64 -o /usr/local/bin/cosign && chmod +x /usr/local/bin/cosign
 
@@ -256,43 +259,16 @@ steps:
         alpine_tag=""; alpine_latest_tag=""
         if [ "$$variant" = "hardened" ]; then alpine_tag="alpine-$${base_version}"; alpine_latest_tag="alpine-latest"; fi
 
+        owner="$$(echo "${CI_REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
+        src_ref="$$REGISTRY/$${owner}/cds-${IMAGE_NAME}"
         ref="docker.io/$${DOCKERHUB_USERNAME}/${IMAGE_NAME}"
         sha12="${CI_COMMIT_SHA:0:12}"
-        file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
 
-        # cleanup on ANY exit (success or failure) so a failed matrix leg
-        # does not leave its scan image / dangling layers behind (#1376)
-        cleanup() {
-          docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
-          docker system prune -f >/dev/null 2>&1 || true
-        }
-        trap cleanup EXIT
-
-        dockerfile="${IMAGE_DOCKERFILE}"
-        context="$$(dirname "$$dockerfile")"
-        case "$$dockerfile" in
-          images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
-        esac
-
+        # The image was already built once (kaniko) and gated on codeberg.org;
+        # copy the pushed codeberg tags to Docker Hub (registry-to-registry,
+        # no daemon) instead of building again.
+        echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
         echo "$$DOCKERHUB_TOKEN" | skopeo login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
-        extra_tags=""
-        if [ -n "$$alpine_tag" ]; then extra_tags="-t $$ref:$$alpine_tag -t $$ref:$$alpine_latest_tag"; fi
-        # timeout (1800s) so a hung build fails cleanly instead of being
-        # OOM-killed by the agent (#1376)
-        timeout 1800s docker build -f "$$dockerfile" \
-          -t "$$ref:$$tag" -t "$$ref:$$latest_tag" $$extra_tags \
-          -t "$$ref:$${prefix}sha-$${sha12}" \
-          -t "cds/$${file_key}:scan" "$$context"
-
-        docker save -o scan-dh.tar "cds/$${file_key}:scan"
-        set +e
-        trivy image --quiet --input scan-dh.tar --scanners vuln --severity HIGH,CRITICAL \
-          --ignore-unfixed --ignorefile .trivyignore --format table --output "gate-dh-$${file_key}.txt"
-        gate_rc=$$?
-        set -e
-        if [ "$$gate_rc" -ne 0 ]; then
-          echo "HIGH/CRITICAL findings; refusing to publish $${ref}" >&2; cat "gate-dh-$${file_key}.txt" || true; exit 1
-        fi
 
         retry_push() {
           local attempts=4 delay=10 n=0
@@ -303,12 +279,12 @@ steps:
             sleep "$$delay"; delay=$$((delay * 2))
           done
         }
-        retry_push skopeo copy "docker-daemon:$$ref:$$tag" "docker://$$ref:$$tag"
-        retry_push skopeo copy "docker-daemon:$$ref:$$latest_tag" "docker://$$ref:$$latest_tag"
-        retry_push skopeo copy "docker-daemon:$$ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
+        retry_push skopeo copy "docker://$$src_ref:$${prefix}sha-$${sha12}" "docker://$$ref:$$tag"
+        retry_push skopeo copy "docker://$$src_ref:$${prefix}sha-$${sha12}" "docker://$$ref:$$latest_tag"
+        retry_push skopeo copy "docker://$$src_ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
         if [ -n "$$alpine_tag" ]; then
-          retry_push skopeo copy "docker-daemon:$$ref:$$alpine_tag" "docker://$$ref:$$alpine_tag"
-          retry_push skopeo copy "docker-daemon:$$ref:$$alpine_latest_tag" "docker://$$ref:$$alpine_latest_tag"
+          retry_push skopeo copy "docker://$$src_ref:alpine-sha-$${sha12}" "docker://$$ref:$$alpine_tag"
+          retry_push skopeo copy "docker://$$src_ref:alpine-sha-$${sha12}" "docker://$$ref:$$alpine_latest_tag"
         fi
 
         digest="$$(skopeo inspect --format '{{.Digest}}' "docker://$$ref:$${prefix}sha-$${sha12}")"
@@ -320,7 +296,8 @@ steps:
 
         export COSIGN_PRIVATE_KEY COSIGN_PASSWORD
         cosign sign --yes --key env://COSIGN_PRIVATE_KEY "$$digest"
-        trivy image --quiet --input scan-dh.tar --format cyclonedx --output sbom-dh.json
+        file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
+        trivy image --quiet --input "scan-$${file_key}.tar" --format cyclonedx --output sbom-dh.json
         cosign attest --yes --key env://COSIGN_PRIVATE_KEY --predicate sbom-dh.json --type cyclonedx "$$digest"
         cat > provenance-dh.json <<EOF
         {
