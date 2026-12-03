@@ -27,4 +27,9 @@ steps:
         from_secret: codeberg_token
       RENOVATE_GIT_AUTHOR: cds-ci[bot] <cds-ci[bot]@noreply.codeberg.org>
       RENOVATE_ONBOARDING: "false"
+      # Local runs do not derive the repo from the git remote (Renovate 45
+      # reports "No repositories found"), so autodiscover and pin the repo
+      # with a filter — otherwise the token would scan every repo it can see.
+      RENOVATE_AUTODISCOVER: "true"
+      RENOVATE_AUTODISCOVER_FILTER: composable-data-stack/composable-data-stack
       LOG_LEVEL: info

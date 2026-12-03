@@ -52,6 +52,15 @@ class RenovateWorkflowTest(unittest.TestCase):
         self.assertEqual(env["RENOVATE_ENDPOINT"], "https://codeberg.org/api/v1")
         self.assertEqual(env["RENOVATE_TOKEN"], {"from_secret": "codeberg_token"})
         self.assertEqual(env["RENOVATE_ONBOARDING"], "false")
+        # Local runs do not derive the repo from the git remote, so the
+        # repository must be pinned via autodiscover + filter (otherwise the
+        # run reports "No repositories found", or scans every repo the
+        # token can see without the filter).
+        self.assertEqual(env["RENOVATE_AUTODISCOVER"], "true")
+        self.assertEqual(
+            env["RENOVATE_AUTODISCOVER_FILTER"],
+            "composable-data-stack/composable-data-stack",
+        )
 
     def test_runs_on_shared_agents(self):
         self.assertNotIn("labels", self.doc)
