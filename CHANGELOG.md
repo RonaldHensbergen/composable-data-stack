@@ -24,6 +24,8 @@ The format is based on Keep a Changelog.
 
 ### Fixed
 
+- The daemonless `publish-images` pipeline (from #1379) failed at `cosign sign` with `401 Unauthorized: reqPackageAccess` on the signature blob upload (pipeline 326): `skopeo login` wrote its credentials where cosign (go-containerregistry) does not look. Both publish steps now export `DOCKER_CONFIG` to a shared in-workspace path before logging in, so cosign reuses the skopeo credentials; guarded by an assertion in `tests/test_publish_images_workflow.py` (issue #1379, PR !1389 follow-up).
+
 - The nightly `image-security-scan` and `trivyignore-audit` cron jobs now fail with a distinct "published image missing from the registry (MANIFEST_UNKNOWN)" message when a digest pinned in `tests/fixtures/signed-images.json` no longer exists on codeberg.org, instead of the generic "possible transient scan error": a new pre-check `scripts/ci/check_published_images.py` verifies each `repo@digest` against the registry API (anonymous Bearer-token flow) before scanning, and the scan step also classifies a trivy `MANIFEST_UNKNOWN`/`unable to find the specified image` failure the same way; covered by `tests/test_check_published_images.py` (issue #1384, PR #1386).
 
 - The `security-scan` step of the Codeberg `ci` pipeline failed on `pip-audit --require-hashes -r images/dlt/requirements.txt`: `semver 3.1.0` (transitive dependency of `dlt`) is vulnerable to CVE-2026-140095, fixed in 3.1.3. `images/dlt/requirements.in` now pins `semver>=3.1.3` and the hash-locked `requirements.txt` resolves 3.2.0 (PR #1377).
