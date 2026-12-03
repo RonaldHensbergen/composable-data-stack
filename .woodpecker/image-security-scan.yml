@@ -1,17 +1,12 @@
 # Image Security Scan — migrated from .github/workflows/image-security-scan.yml.
 #
-# Runs on the self-hosted `docker=true` agent (host Docker daemon via the
-# mounted socket): PR/push runs build with `docker build` and scan the exported
+# Daemonless since #1379 (no host docker socket / volumes trust): PR/push runs
+# build with the kaniko executor (`--no-push --tar-path`) and scan the exported
 # docker-archive with trivy `--input`; the daily cron run scans the published
 # `repo@digest` refs from tests/fixtures/signed-images.json directly (no build,
-# no daemon). The daily cron must be registered as a cron job named
-# `image-security-scan-daily` at ci.codeberg.org.
+# no daemon). Runs on the shared agents. The daily cron must be registered as a
+# cron job named `image-security-scan-daily` at ci.codeberg.org.
 #
-# Note: the original migration built with buildah on the shared agents, but
-# buildah needs unshare(CLONE_NEWUSER)/CAP_SYS_ADMIN, which the unprivileged
-# step containers don't have ("Operation not permitted"), so every push leg
-# failed (pipeline 221); the host daemon on the private docker=true agent is
-# the proven path (same as docker-smoke-test).
 # SBOMs are written to the workspace (Woodpecker has no artifact upload).
 #
 # Issue filing uses fj (forgejo-cli) plus the REST helpers in
@@ -24,12 +19,6 @@ when:
     branch: ${CI_REPO_DEFAULT_BRANCH}
     path: ["images/**", ".woodpecker/image-security-scan.yml"]
   - event: manual
-
-labels:
-  docker: "true"
-
-volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
 
 # Woodpecker 3 matrix: axes are string lists; structured combinations go in `include:`
 matrix:
@@ -70,6 +59,30 @@ steps:
       - apk add --no-cache bash git jq curl python3
       - bash .forgejo/lib/setup-fj.sh
 
+  # Daemonless build for the push/manual legs: kaniko writes a docker-archive
+  # tar into the workspace; the scan step below consumes it with trivy
+  # `--input`. Cron legs scan published digests and skip this step.
+  - name: build
+    image: gcr.io/kaniko-project/executor:v1.24.0-debug
+    when:
+      event: [push, manual]
+    commands:
+      - |
+        set -eu
+        file_key="${IMAGE_NAME}"
+        [ -n "${IMAGE_VARIANT}" ] && file_key="${IMAGE_NAME}-${IMAGE_VARIANT}"
+        dockerfile="${IMAGE_DOCKERFILE}"
+        context="$$(dirname "$$dockerfile")"
+        case "$$dockerfile" in
+          images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
+        esac
+        # timeout (1800s) so a hung build fails cleanly instead of being
+        # killed by the agent (#1376)
+        timeout 1800s scripts/ci/kaniko-build.sh \
+          --dockerfile "$$dockerfile" --context "$$context" \
+          --destination "cds/$${file_key}:scan" \
+          --no-push --tar-path "scan-$${file_key}.tar"
+
   - name: scan
     image: docker:29-cli
     # writes issues via fj/REST: never on pull_request (secrets are blocked there)
@@ -84,7 +97,6 @@ steps:
       # coreutils: the script uses GNU `date -d '+72 hours'` for SLA deadlines
       - apk add --no-cache bash curl jq python3 coreutils
       - curl -fsSL https://github.com/aquasecurity/trivy/releases/download/v0.75.0/trivy_0.75.0_Linux-64bit.tar.gz | tar -xz -C /usr/local/bin trivy
-      - docker info >/dev/null
       - . .forgejo/lib/api.sh
       - |
         file_issue() {
@@ -152,16 +164,6 @@ steps:
           image_key="${IMAGE_NAME}-${IMAGE_VARIANT}"
         fi
 
-        # cleanup on ANY exit (success or failure); skipped on cron, which
-        # scans published digests directly and builds nothing (#1376)
-        cleanup() {
-          if [ "${CI_PIPELINE_EVENT}" != "cron" ]; then
-            docker rmi "cds/$${file_key}:scan" 2>/dev/null || true
-            docker system prune -f >/dev/null 2>&1 || true
-          fi
-        }
-        trap cleanup EXIT
-
         scan_input=""
         if [ "${CI_PIPELINE_EVENT}" = "cron" ]; then
           image_ref="$$(python3 - "${IMAGE_NAME}" "${IMAGE_VARIANT}" <<'PY'
@@ -191,18 +193,10 @@ steps:
             exit 1
           fi
         else
-          dockerfile="${IMAGE_DOCKERFILE}"
-          context="$$(dirname "$$dockerfile")"
-          case "$$dockerfile" in
-            images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
-          esac
-          # timeout (1800s) so a hung build fails cleanly instead of being
-          # killed by the agent (#1376)
-          timeout 1800s docker build -f "$$dockerfile" -t "cds/$${file_key}:scan" "$$context"
-          docker save -o "scan-$${file_key}.tar" "cds/$${file_key}:scan"
+          # built daemonless by the `build` step (kaniko) into a docker-archive
           scan_input="--input scan-$${file_key}.tar"
           scan_target="scan-$${file_key}.tar"
-          image_ref="cds/$${file_key}:scan (local build)"
+          image_ref="cds/$${file_key}:scan (kaniko build)"
         fi
 
         echo "Scanning $$image_ref"

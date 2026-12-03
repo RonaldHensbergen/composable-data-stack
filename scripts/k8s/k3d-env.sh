@@ -44,7 +44,9 @@ CDS_SUPERSET_PORT="$(( CDS_PORT_BASE + 3 ))"
 CDS_DAGSTER_FORWARD_PORT="$(( CDS_PORT_BASE + 4 ))"
 CDS_SUPERSET_FORWARD_PORT="$(( CDS_PORT_BASE + 5 ))"
 
-CDS_KUBECONFIG="${CDS_REPO_ROOT}/.k3d/${CDS_CLUSTER}.kubeconfig"
+# overridable so the nested-VM e2e (CDS_VM_CLUSTER=1, see k3d-up.sh) can
+# point kubectl at the VM cluster kubeconfig instead of a k3d one
+CDS_KUBECONFIG="${CDS_KUBECONFIG:-${CDS_REPO_ROOT}/.k3d/${CDS_CLUSTER}.kubeconfig}"
 export KUBECONFIG="$CDS_KUBECONFIG"
 
 # Images the profile builds locally. They are imported into the node rather than

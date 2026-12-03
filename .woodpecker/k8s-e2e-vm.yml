@@ -1,18 +1,19 @@
-# Kubernetes E2E on NESTED VMs (qemu/KVM inside the agent VM) — OPTIONAL.
+# Kubernetes E2E + compose runtime smoke on NESTED VMs (qemu inside the
+# agent) — OPTIONAL. Since #1379 this pipeline is daemonless and trust-free:
+# qemu-system runs directly in the step container (KVM when /dev/kvm is
+# usable, TCG software emulation otherwise), so no host docker socket is
+# mounted and no Trusted > Volumes flag is needed. The compose runtime smoke
+# (formerly docker-smoke-test / mvp-proof-runtime / package-smoke `cds up`)
+# runs inside the VM's own dockerd; the k8s e2e (formerly k8s-e2e.yml) runs
+# against the k3s cluster in the VMs. See docs/ci-codeberg.md.
 #
-# This pipeline is opt-in only: it triggers on manual runs and the weekly cron
-# `k8s-e2e-vm-weekly` (register in repo settings at ci.codeberg.org), never on
-# push/pull_request, so default CI and PR gating are unaffected. It needs
-# nested virtualization on the agent host: run
-#   sudo scripts/ci/nested-vm-host.sh setup
-# once on the docker=true agent (hetzner-dev) to enable KVM and build the
-# cds-ci-qemu controller image. When KVM is unavailable (e.g. cloud vCPUs
-# without nested virt) the pipeline SKIPS cleanly (exit 0) unless
-# CDS_NESTED_VM_REQUIRED=1, in which case it fails loudly.
-#
-# See docs/ci-codeberg.md "Optional nested VMs (KVM) inside a docker=true
-# agent". All VM state lives under .ci-tmp/vm-state in this workflow's own
-# workspace, so parallel workflows on one agent never collide.
+# This pipeline is opt-in only: it triggers on manual runs and the weekly
+# cron `k8s-e2e-vm-weekly` (register in repo settings at ci.codeberg.org),
+# never on push/pull_request, so default CI and PR gating are unaffected.
+# It keeps the `docker=true` label purely for resources (the self-hosted
+# agent has the CPU/RAM for TCG emulation); no socket is mounted. All VM
+# state lives under .ci-tmp/vm-state in this workflow's own workspace, so
+# parallel workflows never collide.
 
 when:
   - event: manual
@@ -22,79 +23,84 @@ when:
 labels:
   docker: "true"
 
-volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
-
 variables:
-  # User variables are not envsubst-visible; reference as $$VAR at runtime
-  # (same rule as K3D_VERSION in k8s-e2e.yml).
-  NESTED_VM_NODES: "3"
-  NESTED_VM_CPUS: "2"
-  NESTED_VM_MEMORY: "8192"
-  CDS_NESTED_VM_REQUIRED: "0"
-  KUBECTL_VERSION: v1.33.0
+  # User variables are not envsubst-visible; reference as $$VAR at runtime.
+  - &cds_env
+    NESTED_VM_NODES: "3"
+    NESTED_VM_CPUS: "2"
+    NESTED_VM_MEMORY: "8192"
+    KUBECTL_VERSION: v1.33.0
+    CDS_POSTGRES_SUPERUSER_PASSWORD: ci-postgres-superuser-password
+    CDS_ANALYTICS_DB_NAME: analytics
+    CDS_ANALYTICS_DB_USER: analytics
+    CDS_ANALYTICS_DB_PASSWORD: ci-analytics-password
+    CDS_DAGSTER_DB_NAME: dagster
+    CDS_DAGSTER_DB_USER: dagster
+    CDS_DAGSTER_DB_PASSWORD: ci-dagster-password
+    CDS_SUPERSET_DB_NAME: superset
+    CDS_SUPERSET_DB_USER: superset
+    CDS_SUPERSET_DB_PASSWORD: ci-superset-database-password
+    CDS_SUPERSET_SECRET_KEY: ci-superset-secret-key-for-mvp-proof
+    CDS_SUPERSET_ADMIN_PASSWORD: ci-superset-admin-password
+    CDS_RUN_DOCKER_SMOKE: "1"
+    CDS_KEEP_DOCKER_STACK: "1"
 
 steps:
+  # Tools + venv live in the workspace, which every step shares; qemu itself
+  # is installed per-step via apt (only the vm-e2e step needs it).
   - name: setup-tools
     image: python:3.14-bookworm
     commands:
       - mkdir -p .ci-tmp/bin
       - curl -fsSL -o .ci-tmp/bin/kubectl "https://dl.k8s.io/release/$$KUBECTL_VERSION/bin/linux/amd64/kubectl" && chmod +x .ci-tmp/bin/kubectl
       - curl -fsSL https://get.helm.sh/helm-v4.3.0-linux-amd64.tar.gz | tar -xz --strip-components=1 -C .ci-tmp/bin linux-amd64/helm
-      # docker CLI + compose plugin for the host socket
-      - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
-      - mkdir -p /usr/local/lib/docker/cli-plugins
-      - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
-      - chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-      - python -m pip install --quiet --upgrade pip
-      - pip install --quiet .
+      - python -m venv .venv
+      - .venv/bin/python -m pip install --quiet --upgrade pip
+      - .venv/bin/python -m pip install --quiet .
       # render/plan proof of the kubernetes profile (no cluster needed)
-      - cds test profiles/local-kubernetes-example/profile.yaml --target helm
+      - .venv/bin/cds test profiles/local-kubernetes-example/profile.yaml --target helm
 
-  - name: vm-up
-    image: docker:27-cli
+  # Daemonless build of the local k8s images into docker-archive tars; the
+  # vm-e2e step imports them into the VM node via `k3s ctr images import`.
+  - name: build-images
+    image: gcr.io/kaniko-project/executor:v1.24.0-debug
     commands:
-      - mkdir -p .ci-tmp/vm-state
-      - |
-        if ! docker image inspect cds-ci-qemu:latest >/dev/null 2>&1; then
-          echo "cds-ci-qemu image missing — run 'sudo scripts/ci/nested-vm-host.sh setup' on the agent host"
-          if [ "$$CDS_NESTED_VM_REQUIRED" = "1" ]; then exit 3; fi
-          touch .ci-tmp/vm-skip; echo "SKIP: nested VMs not set up on this agent"; exit 0
-        fi
-      - |
-        if ! docker run --rm --network host --device /dev/kvm:/dev/kvm -v "$$PWD:$$PWD" -w "$$PWD" cds-ci-qemu:latest sh -c 'scripts/ci/nested-vm.sh check'; then
-          echo "KVM unavailable on this agent (no vmx/svm or no /dev/kvm)"
-          if [ "$$CDS_NESTED_VM_REQUIRED" = "1" ]; then exit 3; fi
-          touch .ci-tmp/vm-skip; echo "SKIP: nested VMs unavailable on this agent"; exit 0
-        fi
-      # controller stays alive so the daemonized qemu processes keep running
-      - docker run -d --name cds-nested-vm-$$CI_PIPELINE_ID --network host --device /dev/kvm:/dev/kvm -v "$$PWD/.ci-tmp/vm-state:/state" -v "$$PWD:$$PWD" -w "$$PWD" cds-ci-qemu:latest sh -c 'scripts/ci/nested-vm.sh up --state-dir /state --nodes $$NESTED_VM_NODES --cpus $$NESTED_VM_CPUS --memory $$NESTED_VM_MEMORY && sleep infinity'
-      - |
-        for i in $$(seq 1 120); do
-          docker logs cds-nested-vm-$$CI_PIPELINE_ID 2>/dev/null | grep -q 'kubeconfig at' && break
-          docker inspect -f '{{.State.Running}}' cds-nested-vm-$$CI_PIPELINE_ID 2>/dev/null | grep -q false && break
-          sleep 5
-        done
-      - docker logs cds-nested-vm-$$CI_PIPELINE_ID
-      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig get nodes -o wide
+      # per-image timeout 1800s is applied inside build_kaniko (#1376)
+      - CDS_BUILDER=kaniko scripts/k8s/build-images.sh
 
-  - name: vm-smoke
-    image: docker:27-cli
+  # One step owns the whole VM lifecycle: qemu's hostfwd ports (ssh/6443) are
+  # bound to this container's loopback, so every later stage (kubectl, image
+  # import, k8s e2e, compose smoke) must run in the same container. The EXIT
+  # trap guarantees teardown even on failure.
+  - name: vm-e2e
+    image: python:3.14-bookworm
+    environment: *cds_env
     commands:
       - |
-        if [ -f .ci-tmp/vm-skip ]; then echo "SKIP: no nested VM cluster"; exit 0; fi
-      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig run cds-vm-smoke --image=nginx:1.27-alpine --restart=Never
-      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig wait --for=condition=Ready pod/cds-vm-smoke --timeout=180s
-      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig get pod cds-vm-smoke -o wide
-      - docker exec cds-nested-vm-$$CI_PIPELINE_ID kubectl --kubeconfig /state/kubeconfig delete pod cds-vm-smoke --wait=false
+        set -eu
+        export PATH="$PWD/.ci-tmp/bin:$PATH"
+        apt-get update -qq
+        apt-get install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils openssh-client make git
+        state=".ci-tmp/vm-state"
+        cleanup() {
+          scripts/ci/nested-vm.sh down --state-dir "$state" --purge || true
+        }
+        trap cleanup EXIT
 
-  - name: vm-down
-    image: docker:27-cli
-    commands:
-      - |
-        if [ -f .ci-tmp/vm-skip ]; then exit 0; fi
-        docker exec cds-nested-vm-$$CI_PIPELINE_ID sh -c 'scripts/ci/nested-vm.sh down --state-dir /state --purge' || true
-        docker rm -f cds-nested-vm-$$CI_PIPELINE_ID || true
-    when:
-      status: [success, failure]
-    failure: ignore
+        scripts/ci/nested-vm.sh up --state-dir "$state" \
+          --nodes "$$NESTED_VM_NODES" --cpus "$$NESTED_VM_CPUS" --memory "$$NESTED_VM_MEMORY" --docker
+
+        # basic cluster smoke: schedule a pod on the VM nodes
+        kubectl --kubeconfig "$state/kubeconfig" get nodes -o wide
+        kubectl --kubeconfig "$state/kubeconfig" run cds-vm-smoke --image=nginx:1.27-alpine --restart=Never
+        kubectl --kubeconfig "$state/kubeconfig" wait --for=condition=Ready pod/cds-vm-smoke --timeout=600s
+        kubectl --kubeconfig "$state/kubeconfig" delete pod cds-vm-smoke --wait=false
+
+        # full k8s e2e (formerly k8s-e2e.yml) against the VM k3s cluster
+        export CDS_VM_CLUSTER=1 CDS_VM_STATE_DIR="$PWD/$state" CDS_VM_KUBECONFIG="$PWD/$state/kubeconfig"
+        export CDS_CONTEXT=cds-nested-vm CDS_CLUSTER=cds-k8s-e2e-vm-ci CDS_E2E_KEEP_CLUSTER=1
+        make k3d-e2e
+
+        # compose runtime smoke (formerly docker-smoke-test / mvp-proof-runtime)
+        # inside the VM's own dockerd
+        scripts/ci/vm-compose-smoke.sh "$state"

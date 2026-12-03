@@ -1,30 +1,32 @@
 #!/bin/sh
-# nested-vm.sh — OPTIONAL nested VMs (qemu/KVM) inside a Woodpecker docker=true
-# agent VM, running a small k3s cluster on real VMs. Runs inside the
-# cds-ci-qemu controller container (built by scripts/ci/nested-vm-host.sh),
-# with the workflow workspace mounted at /state:
+# nested-vm.sh — OPTIONAL nested VMs (qemu) running a small k3s cluster on
+# real VMs, started directly inside a Woodpecker step container since #1379
+# (no host docker socket, no controller container, no volumes trust): the
+# step image installs qemu-system-x86 via apt and runs this script directly.
+# KVM (/dev/kvm) is used when present; otherwise qemu falls back to TCG
+# software emulation, so the pipeline works on any agent.
 #
-#   docker run -d --name cds-nested-vm --network host --device /dev/kvm \
-#     -v "$PWD/.ci-tmp/vm-state:/state" -v "$PWD:$PWD" -w "$PWD" cds-ci-qemu \
-#     sh -c 'scripts/ci/nested-vm.sh up --state-dir /state && sleep infinity'
-#
-# All state (disks, seeds, pidfiles, kubeconfig) stays under --state-dir, which
-# is inside the workflow's own workspace, so parallel workflows never collide.
-# Node-to-node traffic uses a shared qemu mcast socket network (eth1, static
-# 192.168.127.11+); the host reaches node0's ssh/6443 via user-net hostfwd on
-# 127.0.0.1 ports derived from a hash of the state dir (collision-free across
-# workflows).
+# All state (disks, seeds, ssh key, pidfiles, kubeconfig) stays under
+# --state-dir, which is inside the workflow's own workspace, so parallel
+# workflows never collide. Node-to-node traffic uses a shared qemu mcast
+# socket network (eth1, static 192.168.127.11+); the step container reaches
+# node0's ssh/6443 via user-net hostfwd on 127.0.0.1 ports derived from a
+# hash of the state dir (collision-free across workflows).
 #
 # usage:
 #   nested-vm.sh check [--kvm-device /dev/kvm] [--cpuinfo /proc/cpuinfo]
+#   nested-vm.sh accel [--kvm-device /dev/kvm] [--cpuinfo /proc/cpuinfo]
 #   nested-vm.sh up --state-dir DIR [--nodes 3] [--cpus 2] [--memory 8192]
-#                  [--k3s-version v1.33.5+k3s1] [--timeout 600]
+#                  [--k3s-version v1.33.5+k3s1] [--timeout 600] [--docker]
+#                  [--require-kvm]
 #                  [--image-url URL --image-sha256 SHA256]
 #                  [--kvm-device /dev/kvm] [--cpuinfo /proc/cpuinfo]
 #   nested-vm.sh down --state-dir DIR [--purge]
 #   nested-vm.sh status --state-dir DIR
+#   nested-vm.sh node-ssh --state-dir DIR --node 0   (prints the ssh command)
 #
-# exit: 0 ok, 2 usage, 3 KVM unavailable (check/up), 1 other failure
+# exit: 0 ok, 2 usage, 3 KVM unavailable (check; up only with --require-kvm),
+#       1 other failure
 set -u
 
 KVM_DEVICE="/dev/kvm"
@@ -34,6 +36,9 @@ CPUS=2
 MEMORY=8192
 K3S_VERSION="v1.33.5+k3s1"
 TIMEOUT=600
+WITH_DOCKER=0
+REQUIRE_KVM=0
+NODE=0
 IMAGE_URL="https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img"
 # sha256 of the pinned noble-server-cloudimg-amd64.img (2026-11); rotate together with IMAGE_URL
 IMAGE_SHA256="0000000000000000000000000000000000000000000000000000000000000000"
@@ -43,6 +48,13 @@ CMD=""
 
 have_virt_ext() { grep -qE '\b(vmx|svm)\b' "$CPUINFO" 2>/dev/null; }
 have_kvm() { [ -e "$KVM_DEVICE" ] && [ -r "$KVM_DEVICE" ] && [ -w "$KVM_DEVICE" ]; }
+
+# accel mode: "kvm" when the device is usable, else "tcg" (software
+# emulation — slower, but needs no privileges, so it works in any step
+# container; that is what makes the VM pipelines trust-flag-free, #1379)
+accel_mode() {
+    if have_virt_ext && have_kvm; then echo "kvm"; else echo "tcg"; fi
+}
 
 check() {
     if ! have_virt_ext; then
@@ -76,11 +88,25 @@ write_seed() {
     else
         extra="--node-ip $ip --flannel-iface eth1"
     fi
+    docker_runcmd=""
+    if [ "$WITH_DOCKER" -eq 1 ]; then
+        # dockerd inside the VM for the compose runtime smoke (the VM is the
+        # isolation boundary, so a rootful daemon in the guest is fine)
+        docker_runcmd="  - curl -fsSL https://get.docker.com | sh
+  - mkdir -p /usr/local/lib/docker/cli-plugins
+  - (dockerd > /var/log/dockerd.log 2>&1 &)
+  - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
+  - chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
+  - for i in $(seq 1 60); do docker info >/dev/null 2>&1 && break; sleep 2; done"
+    fi
     cat > "$nd/user-data" <<EOF
 #cloud-config
 hostname: cds-vm-$i
+ssh_authorized_keys:
+  - $(cat "$STATE_DIR/sshkey.pub")
 runcmd:
   - curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION=$K3S_VERSION K3S_TOKEN=$(cat "$STATE_DIR/token") sh -s - $role $extra
+$docker_runcmd
 EOF
     cat > "$nd/meta-data" <<EOF
 instance-id: cds-vm-$i
@@ -98,8 +124,19 @@ EOF
 }
 
 up() {
-    check || return 3
+    mode="$(accel_mode)"
+    if [ "$mode" = "tcg" ]; then
+        if [ "$REQUIRE_KVM" -eq 1 ]; then
+            check || return 3
+        fi
+        echo "nested-vm: KVM unavailable — using TCG software emulation (slower)"
+    else
+        echo "nested-vm: using KVM ($KVM_DEVICE)"
+    fi
     mkdir -p "$STATE_DIR"
+    if [ ! -s "$STATE_DIR/sshkey" ]; then
+        ssh-keygen -q -t ed25519 -N "" -f "$STATE_DIR/sshkey"
+    fi
     base="$(port_base)"
     api_port=$((base + 100))
     token_file="$STATE_DIR/token"
@@ -130,8 +167,13 @@ up() {
         write_seed "$nd" "$i" "$ssh_port" || return 1
         fwd="-netdev user,id=eth0,hostfwd=tcp:127.0.0.1:$ssh_port-:22"
         [ "$i" -eq 0 ] && fwd="$fwd,hostfwd=tcp:127.0.0.1:$api_port-:6443"
+        if [ "$mode" = "kvm" ]; then
+            accel="-enable-kvm -cpu host"
+        else
+            accel="-accel tcg,thread=multi -cpu max"
+        fi
         # shellcheck disable=SC2086
-        qemu-system-x86_64 -enable-kvm -cpu host -machine q35 \
+        qemu-system-x86_64 $accel -machine q35 \
             -smp "$CPUS" -m "$MEMORY" \
             -drive file="$nd/disk.qcow2",if=virtio -cdrom "$nd/seed.iso" \
             $fwd \
@@ -195,9 +237,16 @@ status() {
     return 0
 }
 
+node_ssh() {
+    # print the ssh command line reaching a node over the user-net hostfwd
+    [ -n "$STATE_DIR" ] || { echo "nested-vm: node-ssh needs --state-dir" >&2; exit 2; }
+    base="$(port_base)"
+    echo "ssh -i $STATE_DIR/sshkey -p $((base + NODE)) -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null ubuntu@127.0.0.1"
+}
+
 while [ $# -gt 0 ]; do
     case "$1" in
-        check|up|down|status) CMD="$1"; shift; break ;;
+        check|accel|up|down|status|node-ssh) CMD="$1"; shift; break ;;
         *) echo "nested-vm: unknown command: $1" >&2; sed -n '2,20p' "$0" >&2; exit 2 ;;
     esac
 done
@@ -215,6 +264,9 @@ while [ $# -gt 0 ]; do
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --image-url) IMAGE_URL="$2"; shift 2 ;;
         --image-sha256) IMAGE_SHA256="$2"; shift 2 ;;
+        --node) NODE="$2"; shift 2 ;;
+        --docker) WITH_DOCKER=1; shift ;;
+        --require-kvm) REQUIRE_KVM=1; shift ;;
         --purge) PURGE=1; shift ;;
         *) echo "nested-vm: unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -222,7 +274,9 @@ done
 
 case "$CMD" in
     check) check ;;
+    accel) accel_mode ;;
     up) [ -n "$STATE_DIR" ] || { echo "nested-vm: up needs --state-dir" >&2; exit 2; }; up ;;
     down) [ -n "$STATE_DIR" ] || { echo "nested-vm: down needs --state-dir" >&2; exit 2; }; down ;;
     status) [ -n "$STATE_DIR" ] || { echo "nested-vm: status needs --state-dir" >&2; exit 2; }; status ;;
+    node-ssh) node_ssh ;;
 esac

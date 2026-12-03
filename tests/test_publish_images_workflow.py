@@ -595,21 +595,28 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         self.assertIn('docker push "$ref:$alpine_latest_tag"', push_run)
 
 
-    def test_woodpecker_builds_are_time_capped_and_cleaned_up(self) -> None:
-        # Every docker build in the Woodpecker pipeline must be wrapped in
-        # timeout 1800s and each step must clean up its local scan image and
-        # prune dangling layers, so a hung build fails cleanly instead of
-        # being killed by the agent and matrix legs start with a clean daemon
-        # (#1376).
+    def test_woodpecker_pipeline_is_daemonless_and_time_capped(self) -> None:
+        # Since #1379 the Woodpecker pipeline must not mount the host docker
+        # socket (no volumes:, no docker=true label) and must build with the
+        # kaniko executor (daemonless) wrapped in timeout 1800s, publishing
+        # via skopeo from the gated docker-archive tar (#1376).
         repo_root = Path(__file__).resolve().parent.parent
         pipeline = (repo_root / ".woodpecker" / "publish-images.yml").read_text(
             encoding="utf-8"
         )
-        self.assertEqual(pipeline.count("timeout 1800s docker build"), 2)
-        self.assertEqual(pipeline.count('docker rmi "cds/'), 2)
-        self.assertEqual(pipeline.count("docker system prune -f"), 2)
-        # cleanup must run on any exit (trap), not only on the success path
-        self.assertEqual(pipeline.count("trap cleanup EXIT"), 2)
+        doc = yaml.safe_load(pipeline)
+        self.assertNotIn("volumes", doc)
+        self.assertNotIn("labels", doc)
+        self.assertNotIn("docker build", pipeline)
+        self.assertNotIn("/var/run/docker.sock", pipeline)
+        self.assertIn("gcr.io/kaniko-project/executor:", pipeline)
+        self.assertIn("timeout 1800s scripts/ci/kaniko-build.sh", pipeline)
+        self.assertIn("--no-push --tar-path", pipeline)
+        # gate runs on the tar BEFORE pushing; publishing is a skopeo copy
+        # from the docker-archive (no docker-daemon: transport)
+        self.assertIn("--input", pipeline)
+        self.assertIn('skopeo copy "docker-archive:', pipeline)
+        self.assertNotIn("docker-daemon:", pipeline)
 
 
 if __name__ == "__main__":

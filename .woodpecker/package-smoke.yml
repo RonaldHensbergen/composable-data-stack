@@ -1,9 +1,12 @@
-# Full-stack smoke test of the *packaged* wheel (cds get/init/up) — migrated
+# Smoke test of the *packaged* wheel (cds get/init/validate) — migrated
 # from the docker-smoke portion of .github/workflows/build-python-package.yml.
-# Needs a Docker daemon: routed to a self-hosted agent via `docker=true`.
-# The pure-Python build/SBOM/inventory steps live in release.yml, pypi.yml
-# and testpypi.yml (Woodpecker has no reusable workflows / cross-pipeline
-# artifacts, so each publishing pipeline rebuilds dist/ in its workspace).
+# Daemonless since #1379: runs the pure-Python build/SBOM/wheel checks on the
+# shared agents (no docker socket, no `volumes:` trust flag). The full-stack
+# `cds up` runtime smoke needs a Docker daemon and runs in
+# .woodpecker/k8s-e2e-vm.yml (compose stack inside a qemu VM); the pure-Python
+# build/SBOM/inventory steps live in release.yml, pypi.yml and testpypi.yml
+# (Woodpecker has no reusable workflows / cross-pipeline artifacts, so each
+# publishing pipeline rebuilds dist/ in its workspace).
 
 when:
   - event: push
@@ -11,23 +14,10 @@ when:
     path: ["pyproject.toml", "cli/**", "images/**", "modules/**", "modules-experimental/**", "profiles/**", "shared/**", "workdirs/**", ".woodpecker/package-smoke.yml"]
   - event: manual
 
-labels:
-  docker: "true"
-
-
-volumes:
-  - /var/run/docker.sock:/var/run/docker.sock
-
 steps:
   - name: package-smoke
     image: python:3.14-bookworm
     commands:
-      - . scripts/ci/compose-project-env.sh
-      - curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-27.5.1.tgz | tar -xz --strip-components=1 -C /usr/local/bin docker/docker
-      - mkdir -p /usr/local/lib/docker/cli-plugins
-      - curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-compose https://github.com/docker/compose/releases/download/v2.32.4/docker-compose-linux-x86_64
-      - chmod +x /usr/local/lib/docker/cli-plugins/docker-compose
-      - docker info
       - python -m pip install --quiet --upgrade pip
       - pip install --quiet build==1.6.1 twine==7.0.0
       - python -m build
@@ -41,40 +31,3 @@ steps:
       - .ci-tmp/cds-wheel/bin/cds --help
       - .ci-tmp/cds-wheel/bin/cds validate profiles/local-dagster-postgres-superset/profile.yaml
       - .ci-tmp/cds-wheel/bin/python -c "from cli.security import _validate_rule_set; assert _validate_rule_set()['rules']"
-      # full-stack smoke via cds get/init/up with the packaged wheel
-      # (run from the repo root so nested-run.sh translates $PWD cleanly)
-      - repo="$$PWD"
-      - stack_dir=".ci-tmp/cds-stack-smoke"
-      - rm -rf "$$stack_dir" && mkdir -p "$$stack_dir"
-      - (cd "$$stack_dir" && "$$repo/.ci-tmp/cds-wheel/bin/cds" get local-dagster-postgres-superset --local "$$repo" && "$$repo/.ci-tmp/cds-wheel/bin/cds" init local-dagster-postgres-superset)
-      # cds up talks to the host docker daemon: run it in a --network host
-      # sibling via scripts/ci/nested-run.sh (host-published 127.0.0.1 ports
-      # reachable; workspace mounted through this workflow's own
-      # volume's daemon-side host path, so parallel workflows don't collide)
-      - |
-        cat > .ci-tmp/run-up.sh <<'EOS'
-        #!/bin/sh
-        set -e
-        . "$$NESTED_WORK/scripts/ci/install-docker-cli.sh"
-        cd "$$NESTED_WORK/.ci-tmp/cds-stack-smoke"
-        # invoke via the venv interpreter: the bin/cds shebang points at the
-        # in-step /woodpecker/src/... path, which does not exist in the
-        # nested container (the volume is mounted at its host path)
-        "$$NESTED_WORK/.ci-tmp/cds-wheel/bin/python" -m cli.main up local-dagster-postgres-superset --environment ci --timeout 600
-        EOS
-      - scripts/ci/nested-run.sh python:3.14-bookworm sh .ci-tmp/run-up.sh
-
-  - name: teardown
-    image: docker:29-cli
-    commands:
-      - . scripts/ci/compose-project-env.sh
-      # compose -f is read client-side and `down` only needs the labels, so a
-      # relative path is enough here (each step has its own workspace volume)
-      - |
-        stack_dir=".ci-tmp/cds-stack-smoke"
-        if [ -f "$$stack_dir/docker-compose.yml" ]; then
-          docker compose -f "$$stack_dir/docker-compose.yml" down -v --remove-orphans || true
-        fi
-    when:
-      status: [success, failure]
-    failure: ignore

@@ -63,13 +63,29 @@ class NestedVmScriptTest(unittest.TestCase):
         self.assertEqual(r.returncode, 3)
         self.assertIn("missing or not rw", r.stderr + r.stdout)
 
-    def test_up_refuses_without_kvm_and_creates_nothing(self):
+    def test_up_refuses_without_kvm_only_with_require_kvm(self):
+        # Since #1379 up falls back to TCG software emulation without KVM, so
+        # the VM pipelines need no device/volumes trust; --require-kvm keeps
+        # the old fail-loud behavior available.
         state = Path(self.tmp.name) / "state"
-        r = run(NESTED_VM, "up", "--state-dir", str(state),
+        r = run(NESTED_VM, "up", "--state-dir", str(state), "--require-kvm",
                 "--kvm-device", str(self.kvm.parent / "nope"),
                 "--cpuinfo", str(self.cpu_vmx))
         self.assertEqual(r.returncode, 3)
         self.assertFalse(state.exists())
+
+    def test_accel_kvm_and_tcg_fallback(self):
+        r = run(NESTED_VM, "accel", "--kvm-device", str(self.kvm),
+                "--cpuinfo", str(self.cpu_vmx))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "kvm")
+        r = run(NESTED_VM, "accel", "--kvm-device", str(self.kvm.parent / "nope"),
+                "--cpuinfo", str(self.cpu_vmx))
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(r.stdout.strip(), "tcg")
+        r = run(NESTED_VM, "accel", "--kvm-device", str(self.kvm),
+                "--cpuinfo", str(self.cpu_none))
+        self.assertEqual(r.stdout.strip(), "tcg")
 
     def test_up_requires_state_dir(self):
         r = run(NESTED_VM, "up", "--kvm-device", str(self.kvm), "--cpuinfo", str(self.cpu_vmx))
@@ -140,18 +156,22 @@ class VmWorkflowGuardTest(unittest.TestCase):
         self.assertNotIn("pull_request", events)
         self.assertEqual(events, {"manual", "cron"})
         self.assertIn("k8s-e2e-vm-weekly", crons)
-        # routed to the self-hosted docker agent with the host socket
+        # routed to the self-hosted agent for resources, but daemonless since
+        # #1379: no host socket mount, qemu runs directly in the step
         self.assertEqual(doc["labels"]["docker"], "true")
-        self.assertIn("/var/run/docker.sock:/var/run/docker.sock", doc["volumes"])
-        # skip semantics present: CDS_NESTED_VM_REQUIRED gates the fail-loud path
-        variables = doc["variables"]
-        self.assertIn("CDS_NESTED_VM_REQUIRED", variables)
-        self.assertEqual(variables["CDS_NESTED_VM_REQUIRED"], "0")
+        self.assertNotIn("volumes", doc)
+        self.assertNotIn("/var/run/docker.sock", VM_WORKFLOW.read_text())
         steps = {s["name"] for s in doc["steps"]}
-        self.assertEqual(steps, {"setup-tools", "vm-up", "vm-smoke", "vm-down"})
-        # teardown runs on success and failure
-        down = next(s for s in doc["steps"] if s["name"] == "vm-down")
-        self.assertEqual(down["when"]["status"], ["success", "failure"])
+        self.assertEqual(steps, {"setup-tools", "build-images", "vm-e2e"})
+        # the vm-e2e step owns the whole VM lifecycle (qemu hostfwd ports are
+        # bound to that container's loopback) and tears down via an EXIT trap
+        vm_e2e = next(s for s in doc["steps"] if s["name"] == "vm-e2e")
+        commands = "\n".join(vm_e2e["commands"])
+        self.assertIn("nested-vm.sh up", commands)
+        self.assertIn("trap cleanup EXIT", commands)
+        self.assertIn("nested-vm.sh down", commands)
+        self.assertIn("vm-compose-smoke.sh", commands)
+        self.assertIn("make k3d-e2e", commands)
 
 
 if __name__ == "__main__":

@@ -8,12 +8,12 @@ Codeberg offers:
 | GitHub workflow | New location | System | Why |
 | --- | --- | --- | --- |
 | `ci.yml` | `.woodpecker/ci.yml` (+ `ci-runtime.yml`) | Woodpecker | needs service containers (postgres/mysql, started with CI-sized memory profiles so the shared agent's OOM killer does not reap them — issue #1373) and >10 min; linux/amd64 only, so the macos/windows test legs were dropped |
-| `docker-smoke-test.yml` | `.woodpecker/docker-smoke-test.yml` | Woodpecker, `docker=true` agent | needs a Docker daemon |
-| `k8s-e2e.yml` | `.woodpecker/k8s-e2e.yml` | Woodpecker, `docker=true` agent | k3d needs a Docker daemon |
-| `mvp-proof.yml` | `.woodpecker/mvp-proof.yml` + `mvp-proof-runtime.yml` | Woodpecker (runtime half on `docker=true` agent) | runtime proof needs a daemon |
-| `build-python-package.yml` | inlined into `.woodpecker/release.yml`, `pypi.yml`, `testpypi.yml`; docker smoke → `.woodpecker/package-smoke.yml` | Woodpecker | Woodpecker has no reusable workflows / cross-pipeline artifacts |
-| `publish-images.yml` | `.woodpecker/publish-images.yml` + `publish-images-update-fixture.yml` | Woodpecker, `docker=true` agent | host-daemon `docker build` + trivy gate + skopeo push + cosign (buildah needs userns; the agent daemon can't reach codeberg.org, so registry ops run via skopeo in the step container) |
-| `image-security-scan.yml` | `.woodpecker/image-security-scan.yml` | Woodpecker, `docker=true` agent (push legs); cron scans published digests daemonless | trivy; push legs `docker build` + `--input` archive |
+| `docker-smoke-test.yml` | `.woodpecker/docker-smoke-test.yml` | Woodpecker (shared agents) | daemonless kaniko build smoke since #1379; runtime compose smoke moved to `k8s-e2e-vm.yml` |
+| `k8s-e2e.yml` | folded into `.woodpecker/k8s-e2e-vm.yml` | Woodpecker, `docker=true` agent (resources only) | since #1379 the e2e runs against k3s inside qemu VMs started directly in the step container (no docker socket) |
+| `mvp-proof.yml` | `.woodpecker/mvp-proof.yml` (runtime half folded into `k8s-e2e-vm.yml`) | Woodpecker | runtime proof runs in the nested VM since #1379 |
+| `build-python-package.yml` | inlined into `.woodpecker/release.yml`, `pypi.yml`, `testpypi.yml`; wheel smoke → `.woodpecker/package-smoke.yml` | Woodpecker | Woodpecker has no reusable workflows / cross-pipeline artifacts |
+| `publish-images.yml` | `.woodpecker/publish-images.yml` + `publish-images-update-fixture.yml` | Woodpecker (shared agents) | daemonless kaniko build + tar + trivy gate + skopeo copy + cosign since #1379 |
+| `image-security-scan.yml` | `.woodpecker/image-security-scan.yml` | Woodpecker (shared agents) | trivy; push legs kaniko build + `--input` archive, cron scans published digests daemonless |
 | `trivyignore-audit.yml` | `.woodpecker/trivyignore-audit.yml` | Woodpecker | trivy remote scans of 14 fixture images |
 | `mutation-tests.yml` | `.woodpecker/mutation-tests.yml` | Woodpecker | weekly full matrix exceeds hosted Forgejo runner caps; cron/manual runs are sharded into sequential `mutmut run` chunks with `--max-children 2` so the shared agent's OOM killer does not reap the step (issue #1385) |
 | `release.yml` / `pypi.yml` / `testpypi.yml` | `.woodpecker/release.yml` / `pypi.yml` / `testpypi.yml` | Woodpecker | tag-triggered; Forgejo release via REST, PyPI via token |
@@ -104,12 +104,13 @@ project via `gh` — port it to the labels in a follow-up.
   automations run as Woodpecker crons instead.
 - **Woodpecker CI** at <https://ci.codeberg.org>: request access via the
   Codeberg-e.V. requests form, then enable the repo at
-  <https://ci.codeberg.org/repos/add>. Pipelines needing a Docker daemon
-  (`docker-smoke-test`, `k8s-e2e`, `mvp-proof-runtime`, `package-smoke`,
-  `publish-images`, `image-security-scan`) carry
-  `labels: {docker: "true"}` + a host socket `volumes:` entry — add a
-  self-hosted agent with `WOODPECKER_AGENT_LABELS=docker=true` and enable the
-  repo's **Trusted → Volumes** setting (see <https://docs.codeberg.org/ci/agents/>).
+  <https://ci.codeberg.org/repos/add>. Since #1379 **no pipeline mounts the
+  host docker socket** (`volumes:` needs the repo's Trusted → Volumes
+  setting, which even a repo admin cannot set on ci.codeberg.org — the API
+  PATCH returns 403): builds are daemonless kaniko, and the only pipeline
+  still routed to a self-hosted agent (`k8s-e2e-vm.yml`,
+  `labels: {docker: "true"}`, purely for CPU/RAM) runs qemu directly in the
+  step container with a TCG fallback when `/dev/kvm` is unavailable.
 
 ### Host janitor (leftover cleanup on `docker=true` agent hosts)
 
@@ -163,9 +164,8 @@ Woodpecker cron jobs to create in repo settings (each maps to a
 | `image-security-scan-daily` | `23 3 * * *` | image-security-scan |
 | `trivyignore-audit-daily` | `47 3 * * *` | trivyignore-audit |
 | `mutation-tests-weekly` | `5 6 * * 4` | mutation-tests |
-| `mvp-proof-weekly` | `17 3 * * 1` | mvp-proof(+runtime) |
-| `k8s-e2e-weekly` | `43 3 * * 1` | k8s-e2e |
-| `k8s-e2e-vm-weekly` | `53 3 * * 1` | k8s-e2e-vm (optional nested VMs) |
+| `mvp-proof-weekly` | `17 3 * * 1` | mvp-proof (runtime proof runs in k8s-e2e-vm) |
+| `k8s-e2e-vm-weekly` | `43 3 * * 1` | k8s-e2e-vm (nested-VM k8s e2e + compose runtime smoke; folded the old `k8s-e2e-weekly`) |
 | `auto-merge-sweep` | `*/15 * * * *` | auto-merge |
 | `new-contributor-check-sweep` | `*/30 * * * *` | new-contributor-check |
 | `branch-hygiene-daily` | `0 8 * * *` | branch-hygiene |
@@ -180,37 +180,37 @@ Schedules match the original GitHub/Forgejo cron times. The automation
 pipelines also accept `manual` events, so they can be triggered from the
 Woodpecker UI without waiting for the cron.
 
-### Optional nested VMs (KVM) inside a `docker=true` agent
+### Optional nested VMs (qemu) in the `docker=true` agent
 
-Agent hosts can optionally run real VMs *inside* the agent VM (qemu/KVM), e.g.
-to e2e-test Kubernetes on VM nodes instead of k3d containers. This is strictly
-opt-in:
+`.woodpecker/k8s-e2e-vm.yml` runs real VMs *inside* the agent without any
+host docker socket or volumes trust (#1379): the step container installs
+`qemu-system-x86` via apt and `scripts/ci/nested-vm.sh` boots the VMs
+directly. KVM (`/dev/kvm`) is used when present; otherwise qemu falls back
+to TCG software emulation (`nested-vm.sh accel` prints the selected mode),
+so the pipeline works on any agent. This is strictly opt-in:
 
-- **Prerequisite:** the host must expose virtualization extensions
-  (`vmx`/`svm` in `/proc/cpuinfo` and a usable `/dev/kvm`). Dedicated bare
-  metal qualifies; cloud vCPUs without nested virtualization do not — there
-  `check` exits 3 and the VM pipelines skip.
-- **Bootstrap once per agent host** (as root):
-  `sudo scripts/ci/nested-vm-host.sh setup` — loads the KVM module (with
-  `nested=1` when the host is itself a VM), installs qemu/cloud-image tools,
-  and builds the `cds-ci-qemu` controller image from
-  `scripts/ci/nested-vm-qemu.Dockerfile`. `scripts/ci/nested-vm-host.sh check`
-  reports availability (exit 0 usable / 3 unavailable).
 - **Opt-in pipeline:** `.woodpecker/k8s-e2e-vm.yml` triggers only on `manual`
   and the `k8s-e2e-vm-weekly` cron — never on `push`/`pull_request`, so PR
-  gating and default CI are unaffected. When KVM or the `cds-ci-qemu` image is
-  missing it skips cleanly (exit 0); set `CDS_NESTED_VM_REQUIRED=1` to fail
-  loudly instead.
-- **Cluster lifecycle:** `scripts/ci/nested-vm.sh up|down|check|status` boots
-  N qemu VMs (default 3 x 2 vCPU / 8 GB — fits `hetzner-dev`'s 8 CPU / 62 GB
-  next to agent work) running a pinned k3s, with all state under
-  `.ci-tmp/vm-state` in the workflow's own workspace (parallel-safe; reaped by
-  the `vm-down` step and by `wp-janitor.sh`). Inter-VM traffic uses a shared
-  qemu mcast socket network; the host reaches node0's ssh/6443 via user-net
-  `hostfwd` ports derived from a hash of the state dir, so concurrent
-  workflows never collide on ports either.
-- **Follow-up:** run the full profile e2e (`scripts/k8s/e2e.sh`) against the
-  VM cluster instead of k3d.
+  gating and default CI are unaffected.
+- **Cluster lifecycle:** `scripts/ci/nested-vm.sh up|down|check|status|accel|node-ssh`
+  boots N qemu VMs (default 3 x 2 vCPU / 8 GB) running a pinned k3s, with all
+  state under `.ci-tmp/vm-state` in the workflow's own workspace
+  (parallel-safe; reaped by the step's EXIT trap). Inter-VM traffic uses a
+  shared qemu mcast socket network; the step container reaches node0's
+  ssh/6443 via user-net `hostfwd` ports derived from a hash of the state dir,
+  so concurrent workflows never collide on ports either. `up --docker`
+  additionally installs dockerd + the compose plugin in the guests (the VM
+  is the isolation boundary).
+- **What runs there:** the k8s e2e (formerly `k8s-e2e.yml`; `make k3d-e2e`
+  with `CDS_VM_CLUSTER=1`, images built daemonless by kaniko in
+  `scripts/k8s/build-images.sh` and imported into node0 via
+  `k3s ctr images import` over ssh) and the compose runtime smoke (formerly
+  `docker-smoke-test` / `mvp-proof-runtime`, via `scripts/ci/vm-compose-smoke.sh`
+  against the in-VM dockerd).
+- **Host setup (optional):** `scripts/ci/nested-vm-host.sh setup` loads the
+  KVM module on the agent host so the VMs can use KVM instead of TCG;
+  `scripts/ci/nested-vm-host.sh check` reports availability (exit 0 usable /
+  3 unavailable). Without it the pipeline simply uses TCG.
 
 ## Deliberate behavior changes / follow-ups
 
@@ -271,28 +271,23 @@ opt-in:
     `variables:` is the anchor-definition area (consumed via
     `environment: *anchor`, see `ci.yml`); plain root entries are not
     injected anywhere at runtime.
-12. The Docker-needing pipelines (`docker-smoke-test`, `k8s-e2e`,
-    `mvp-proof-runtime`, `package-smoke`, `publish-images`,
-    `image-security-scan`) that exclude `pull_request` do so until the
-    self-hosted `docker=true` agent and the Trusted > Volumes setting exist:
-    without the agent they would pend forever and keep every PR head status
-    non-terminal. Re-add `pull_request` to their `when` blocks once the agent
-    is registered. `publish-images`/`image-security-scan` originally ran
-    daemonless with buildah on the shared agents, but buildah requires
-    `unshare(CLONE_NEWUSER)`/CAP_SYS_ADMIN, which Woodpecker's unprivileged
-    step containers don't have — every leg failed with "Operation not
-    permitted" (pipeline 221) — so they now use the `docker=true` agent's
-    host daemon like the other Docker pipelines. Registry login/push/digest
-    in `publish-images` additionally go through `skopeo` (Alpine community
-    package) from the step container, because the agent daemon's own registry
-    request to codeberg.org fails with "unexpected EOF" (pipeline 225) while
-    in-container HTTPS works. To keep jobs from being killed by the agent
-    (OOM/disk exhaustion, issue #1376), every `docker build` in
-    `publish-images` and `image-security-scan` is wrapped in `timeout 1800s`,
-    each matrix leg cleans up its local scan image (`docker rmi`) and prunes
-    dangling layers (`docker system prune -f`) via an `EXIT` trap so cleanup
-    also runs when the leg fails, and the `mutation-tests`
-    weekly cron is capped at `timeout 3600` (PR runs stay at 180s).
+12. Since #1379 no Woodpecker pipeline mounts the host docker socket
+    (`volumes:` at pipeline root is a schema warning that is silently
+    stripped, and step-level `volumes:` needs the server-granted Volumes
+    trust, which repo admins cannot set on ci.codeberg.org). All builds are
+    daemonless kaniko (`gcr.io/kaniko-project/executor` debug image +
+    `scripts/ci/kaniko-build.sh`; buildah/rootless podman need
+    `unshare(CLONE_NEWUSER)`, which the unprivileged step containers don't
+    have — pipeline 221). `publish-images`/`image-security-scan` build with
+    `kaniko --no-push --tar-path`, gate/scan the docker-archive tar with
+    trivy `--input`, and publish via `skopeo copy` (`docker-archive:` /
+    `docker://` — no daemon), so they run on the shared agents; every build
+    is wrapped in `timeout 1800s` so a hung build fails cleanly instead of
+    being killed by the agent (#1376). The runtime proofs that genuinely
+    need a daemon (compose smoke, k8s e2e) run inside qemu VMs started
+    directly in the `k8s-e2e-vm.yml` step container (TCG fallback when no
+    KVM) — see "Optional nested VMs" above. The `mutation-tests` weekly
+    cron stays capped at `timeout 3600` (PR runs at 180s).
 13. **GitHub is bot-only; Codeberg is canonical for humans.** Human issues and
     PRs are handled on Codeberg. On GitHub, agents only handle issues/PRs not
     authored by `RonaldHensbergen` (bot-created: the agent itself,
@@ -302,54 +297,34 @@ opt-in:
 
 ## Self-hosted `docker=true` agents
 
-The Docker-needing pipelines run on self-hosted Woodpecker agents labeled
-`docker=true` (org agents on ci.codeberg.org; the server-side agent filter is
-set to `{"docker": "true"}` via the API). Current agents:
+Since #1379 only `.woodpecker/k8s-e2e-vm.yml` still carries
+`labels: {docker: "true"}` — purely for CPU/RAM (the nested VMs are
+emulated with TCG when no KVM is present), not for a docker socket. No
+pipeline mounts `/var/run/docker.sock` anymore, so the repo's Trusted →
+Volumes setting is not needed. Current agents:
 
 - `ronald-local-docker` — the laptop, rootless Docker. Rootless needs the
   `cpuset` cgroup delegated to the user slice
   (`/etc/systemd/system/user-1000.slice.d/10-delegate.conf` +
   `systemctl daemon-reload`, plus the runtime
   `echo +cpuset > .../cgroup.subtree_control` if the slice is already active),
-  a persistent `/var/run/docker.sock -> /run/user/1000/docker.sock` symlink
-  (`/etc/tmpfiles.d/docker-sock.conf`), and the agent's healthcheck server
-  disabled (`WOODPECKER_HEALTHCHECK=false`, container started with
-  `--no-healthcheck`) so it doesn't occupy host port 3000.
+  and the agent's healthcheck server disabled (`WOODPECKER_HEALTHCHECK=false`,
+  container started with `--no-healthcheck`) so it doesn't occupy host port
+  3000.
 - `hetzner-dev` — a rootful-Docker VM (ssh host `hetzner-dev`), higher
   `WOODPECKER_MAX_WORKFLOWS`; it is exhausted first, the laptop is the
-  fallback.
+  fallback. Optionally run `sudo scripts/ci/nested-vm-host.sh setup` on it
+  once to load the KVM module so the nested VMs use KVM instead of TCG.
 
-Steps that start *nested* docker (compose stacks/builds, k3d, the
-`--network host` wrappers) go through `scripts/ci/nested-run.sh`: it asks
-`scripts/ci/nested-workspace-prefix.sh` for the daemon-side host path of
-*this workflow's own* workspace volume (e.g.
-`/var/lib/docker/volumes/wp_<uuid>_default/_data`, read from the mounted
-socket via `docker inspect <step container>` or `/proc/self/mountinfo`) and
-mounts the volume at that same path in a `--network host` sibling container,
-so absolute paths handed to the daemon (compose project dir, build contexts,
-`-v` binds) resolve to this workflow's volume and parallel workflows on one
-agent never collide. Client-side reads (`docker build -f`, `docker compose
--f ... down`) use plain relative paths, which are already per-step correct.
-Because all parallel workflows still share one host daemon, steps that run
-compose source `scripts/ci/compose-project-env.sh`, which derives
-`COMPOSE_PROJECT_SUFFIX`/`COMPOSE_PROJECT_NAME` from `CI_PIPELINE_NUMBER` +
-`CI_WORKFLOW_NAME` at step runtime (workflow-level `variables:` values are
-emptied by envsubst and then filtered out, so they must be set in a command).
-The identity is per **(pipeline, workflow)**, not per pipeline: one push
-pipeline can trigger several `docker=true` workflows at once (e.g.
-`docker-smoke-test` + `package-smoke` + `mvp-proof-runtime` when `images/**`
-changes), and per-pipeline-only names/ports made them collide (pipeline 221:
-`postgres` containers stuck in `Created` from host-port bind conflicts). The
-runtime tests append the suffix to their fixed compose project names, so
-container/volume/network names stay unique per workflow. Host-published ports
-are isolated the same way: the `ci` environment overlay
-(`profiles/local-dagster-postgres-superset/environments/ci.yaml`) renders
-`127.0.0.1:${CDS_*_PORT}:...` placeholders, which compose resolves from the
-per-(pipeline, workflow) ports that `compose-project-env.sh` derives by
-hashing `CI_PIPELINE_NUMBER` + `CI_WORKFLOW_NAME` into a 100-wide band per
-service (base ports spaced >=100 apart, all bands below the k3d range
-20000+), so concurrent `cds up` stacks never fight over 5432/3000/6379/8088.
-The `--network host` wrapper is also required because the runtime
-smoke tests and k8s e2e probe `http://127.0.0.1:<host-published port>`,
-which is unreachable from bridge-networked step containers (step-level
-`network_mode` is trust-gated in Woodpecker).
+Runtime proofs that need a daemon no longer use nested docker on the agent
+host: the compose smoke runs inside a qemu VM's own dockerd
+(`scripts/ci/vm-compose-smoke.sh`) and the k8s e2e runs against k3s in the
+VMs (`CDS_VM_CLUSTER=1 make k3d-e2e`), both driven from the `k8s-e2e-vm.yml`
+step that booted the VMs. `scripts/ci/compose-project-env.sh` still derives
+the per-(pipeline, workflow) compose project name and `CDS_*_PORT` host-port
+band from `CI_PIPELINE_NUMBER` + `CI_WORKFLOW_NAME` (the `ci` environment
+overlay renders `127.0.0.1:${CDS_*_PORT}:...` placeholders, which compose
+resolves from these), so concurrent stacks never fight over
+5432/3000/6379/8088. The older socket-based helpers (`scripts/ci/nested-run.sh`,
+`scripts/ci/nested-workspace-prefix.sh`) are kept for local debugging on a
+host that does have a docker socket; no CI pipeline uses them anymore.
