@@ -40,7 +40,7 @@ the `duckdb` module), selected via `config.destinationType`.
 
 `images/dlt/requirements.in` pins `dlt[postgres]==` plus a separate
 `duckdb==` client pin (compiled to the hash-locked `requirements.txt`;
-regenerate with `uv pip compile --generate-hashes --python-version 3.14 -o
+regenerate with `uv pip compile --generate-hashes --python-version=3.14 -o
 requirements.txt requirements.in`), covering the two warehouse contract
 kinds CDS ships: `sql-database` (`modules/warehouse/postgres`) and
 `file-database` (`modules/warehouse/duckdb`). The `duckdb` pin is separate
