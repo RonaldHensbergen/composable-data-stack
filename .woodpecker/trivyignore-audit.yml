@@ -46,6 +46,19 @@ steps:
         for key, entry in sorted(fixture["images"].items()):
             print(f"{key} {entry['repository']}@{entry['digest']}")
         PY
+      # Fail with a distinct message when a pinned digest is gone from the
+      # registry (MANIFEST_UNKNOWN) instead of letting trivy fail opaquely
+      # per image (#1384).
+      - |
+        set +e
+        python3 scripts/ci/check_published_images.py --fixture tests/fixtures/signed-images.json
+        check_rc=$?
+        set -e
+        if [ "$check_rc" -eq 3 ]; then
+          echo "One or more published images pinned in tests/fixtures/signed-images.json are missing from the registry (MANIFEST_UNKNOWN)."
+          echo "Re-run the publish-images weekly cron (see #1379) and publish-images-update-fixture to refresh the fixture; failing the audit without scanning (#1384)."
+          exit 1
+        fi
       - |
         while read -r key ref; do
           trivy image --quiet --scanners vuln --severity HIGH,CRITICAL \
