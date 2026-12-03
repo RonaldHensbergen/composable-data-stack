@@ -149,18 +149,24 @@ def check_ref(
         return f"unknown: {err}"
 
 
-def fixture_refs(fixture_path: Path) -> list[str]:
-    """Build `repository@digest` refs for every image in the signed-images fixture."""
+def fixture_refs(fixture_path: Path) -> tuple[list[str], int]:
+    """Build `repository@digest` refs for every image in the signed-images fixture.
+
+    Returns (refs, inconclusive) where inconclusive counts fixture entries
+    that lack a repository or digest and therefore cannot be checked.
+    """
     fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
     refs = []
+    inconclusive = 0
     for key, entry in sorted(fixture.get("images", {}).items()):
         repo = entry.get("repository")
         digest = entry.get("digest")
         if not repo or not digest:
-            print(f"UNKNOWN cds-{key}: fixture entry lacks repository/digest", file=sys.stderr)
+            inconclusive += 1
+            print(f"UNKNOWN cds-{key}: fixture entry lacks repository/digest")
             continue
         refs.append(f"{repo}@{digest}")
-    return refs
+    return refs, inconclusive
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -193,13 +199,16 @@ def main(argv: list[str] | None = None) -> int:
         overrides[host] = base.rstrip("/")
 
     refs = list(args.refs)
+    inconclusive = 0
     if args.fixture is not None:
-        refs.extend(fixture_refs(args.fixture))
+        fixture_ref_list, fixture_inconclusive = fixture_refs(args.fixture)
+        refs.extend(fixture_ref_list)
+        inconclusive += fixture_inconclusive
     if not refs:
         print("no refs to check (pass REF args or --fixture)", file=sys.stderr)
         return EXIT_USAGE
 
-    missing = inconclusive = 0
+    missing = 0
     for ref in refs:
         result = check_ref(ref, overrides, timeout=args.timeout)
         if result == "ok":

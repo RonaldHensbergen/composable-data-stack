@@ -147,6 +147,23 @@ class CheckPublishedImagesTest(unittest.TestCase):
             self.assertEqual(rc_inconclusive, check_published_images.EXIT_INCONCLUSIVE)
             rc_usage = check_published_images.main([])
             self.assertEqual(rc_usage, check_published_images.EXIT_USAGE)
+            bad_fixture = Path(tmp) / "bad-fixture.json"
+            bad_fixture.write_text(
+                json.dumps({"images": {"cds-broken": {"repository": "registry.example/ns/img"}}}),
+                encoding="utf-8",
+            )
+            rc_bad_entry = check_published_images.main(
+                ["--fixture", str(bad_fixture),
+                 "--registry-override", f"registry.example={self.base_url}"]
+            )
+            # no checkable refs at all -> usage error
+            self.assertEqual(rc_bad_entry, check_published_images.EXIT_USAGE)
+            rc_mixed = check_published_images.main(
+                [ok, "--fixture", str(bad_fixture),
+                 "--registry-override", f"registry.example={self.base_url}"]
+            )
+            # one uncheckable fixture entry -> inconclusive, not missing
+            self.assertEqual(rc_mixed, check_published_images.EXIT_INCONCLUSIVE)
 
 
 class WoodpeckerScanGuardsTest(unittest.TestCase):
