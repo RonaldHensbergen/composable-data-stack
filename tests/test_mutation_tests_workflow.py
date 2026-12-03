@@ -199,6 +199,32 @@ class MutationTestsWorkflowTest(unittest.TestCase):
         self.assertIn("timeout 180 python -m mutmut run", woodpecker)
         self.assertIn("timeout 3600 python -m mutmut run", woodpecker)
 
+    def test_woodpecker_weekly_run_shards_matrix_to_survive_agent_oom(self) -> None:
+        # The shared docker=true agent OOM-kills the kill-matrix step when one
+        # mutmut process runs the full 7112-mutant matrix in one go (pipeline
+        # #298 died at 2173/7112, #1385). Cron/manual runs therefore shard
+        # into sequential mutmut continuations: mutmut persists every mutant's
+        # result under mutants/ and skips already-tested mutants on the next
+        # invocation, so each fresh process continues after an agent OOM kill
+        # (rc=137) or the per-chunk time cap (rc=124).
+        woodpecker = (_REPO_ROOT / ".woodpecker" / "mutation-tests.yml").read_text(
+            encoding="utf-8"
+        )
+        # Worker fan-out is capped: os.cpu_count() sees the whole shared host,
+        # and the default fan-out is what pushed the step over the OOM limit.
+        self.assertIn("timeout 3600 python -m mutmut run --max-children 2", woodpecker)
+        # The shard loop continues on both the time cap (124) and an OOM kill
+        # (137), and only a chunk count bound stops it.
+        self.assertIn('while [ "$$chunk" -lt 8 ]', woodpecker)
+        self.assertIn('"$$rc" -ne 124 ] && [ "$$rc" -ne 137', woodpecker)
+        # Any other non-zero exit still fails the step.
+        self.assertIn("[ $$rc -ne 0 ] && [ $$rc -ne 124 ] && [ $$rc -ne 137 ]", woodpecker)
+        # PR runs keep the single 180s-capped invocation, no shard loop.
+        pr_branch = woodpecker.split('if [ "${CI_PIPELINE_EVENT}" = "pull_request" ]')[1]
+        pr_branch = pr_branch.split("else")[0]
+        self.assertIn("timeout 180 python -m mutmut run\n", pr_branch)
+        self.assertNotIn("--max-children", pr_branch)
+
     def test_mutmut_pin_carries_the_torn_meta_cache_fix(self) -> None:
         # The ad hoc pin must not stay on mutmut 3.8.1, whose load() only
         # catches FileNotFoundError and crashes on a torn mutants/*.meta

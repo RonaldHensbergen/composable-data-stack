@@ -15,7 +15,7 @@ Codeberg offers:
 | `publish-images.yml` | `.woodpecker/publish-images.yml` + `publish-images-update-fixture.yml` | Woodpecker, `docker=true` agent | host-daemon `docker build` + trivy gate + skopeo push + cosign (buildah needs userns; the agent daemon can't reach codeberg.org, so registry ops run via skopeo in the step container) |
 | `image-security-scan.yml` | `.woodpecker/image-security-scan.yml` | Woodpecker, `docker=true` agent (push legs); cron scans published digests daemonless | trivy; push legs `docker build` + `--input` archive |
 | `trivyignore-audit.yml` | `.woodpecker/trivyignore-audit.yml` | Woodpecker | trivy remote scans of 14 fixture images |
-| `mutation-tests.yml` | `.woodpecker/mutation-tests.yml` | Woodpecker | weekly full matrix exceeds hosted Forgejo runner caps |
+| `mutation-tests.yml` | `.woodpecker/mutation-tests.yml` | Woodpecker | weekly full matrix exceeds hosted Forgejo runner caps; cron/manual runs are sharded into sequential `mutmut run` chunks with `--max-children 2` so the shared agent's OOM killer does not reap the step (issue #1385) |
 | `release.yml` / `pypi.yml` / `testpypi.yml` | `.woodpecker/release.yml` / `pypi.yml` / `testpypi.yml` | Woodpecker | tag-triggered; Forgejo release via REST, PyPI via token |
 | `auto-merge.yml` | `.woodpecker/auto-merge.yml` | Woodpecker cron `auto-merge-sweep` + manual | `workflow_run` unsupported → 15-min cron sweep; merge only when head status is green |
 | `new-contributor-check.yml` | `.woodpecker/new-contributor-check.yml` | Woodpecker cron `new-contributor-check-sweep` + manual | `author_association` derived via API |

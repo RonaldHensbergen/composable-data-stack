@@ -1,7 +1,8 @@
 # Mutation Tests (Kill Matrix) — migrated from .github/workflows/mutation-tests.yml.
 #
 # PR runs are time-capped (timeout 180) and publish a partial matrix; the
-# weekly cron run is uncapped and produces the full matrix. The weekly cron
+# weekly cron run is sharded into sequential mutmut continuations (each capped
+# at 3600s) and produces the full matrix across chunks. The weekly cron
 # must be registered as a cron job named `mutation-tests-weekly` in the repo
 # settings at ci.codeberg.org. Woodpecker has no artifact upload: the stats,
 # badge and results stay in the workspace and are echoed to the step log.
@@ -28,20 +29,44 @@ steps:
       # Run kill matrix (PR runs time-capped at 180s, partial results accepted)
       - |
         set +e
+        chunk=0
         if [ "${CI_PIPELINE_EVENT}" = "pull_request" ]; then
           timeout 180 python -m mutmut run
+          rc=$$?
+          if [ "$$rc" -eq 124 ]; then
+            echo "Kill matrix time-capped; publishing the partial matrix (next weekly run continues the full one)."
+          fi
         else
-          # weekly cron/manual: cap at 3600s so a runaway mutmut process
-          # fails cleanly instead of being killed by the agent (#1376)
-          timeout 3600 python -m mutmut run
+          # Weekly cron/manual on the shared docker=true agent: shard the full
+          # matrix into sequential mutmut continuations so no single process
+          # approaches the agent's memory limit. mutmut persists every
+          # mutant's result under mutants/ and skips already-tested mutants on
+          # the next invocation, so each fresh process continues where the
+          # previous one stopped — including after an agent OOM kill (rc=137)
+          # or the per-chunk time cap (rc=124, #1376). --max-children 2 caps
+          # the concurrent pytest workers: os.cpu_count() sees the whole
+          # shared host, and that default fan-out is what got this step
+          # OOM-killed at 2173/7112 mutants (#1385).
+          rc=1
+          while [ "$$chunk" -lt 8 ]; do
+            chunk=$$((chunk + 1))
+            timeout 3600 python -m mutmut run --max-children 2
+            rc=$$?
+            if [ "$$rc" -eq 0 ]; then
+              break
+            fi
+            if [ "$$rc" -ne 124 ] && [ "$$rc" -ne 137 ]; then
+              break
+            fi
+            echo "kill-matrix chunk $$chunk/8 ended (rc=$$rc); continuing the remaining mutants in a fresh process (#1385)"
+          done
+          if [ $$rc -eq 124 ] || [ $$rc -eq 137 ]; then
+            echo "Kill matrix bounded after $$chunk chunk(s) (time cap or agent OOM); publishing the partial matrix (next weekly run continues the full one)."
+          fi
         fi
-        rc=$$?
         set -e
-        if [ $$rc -ne 0 ] && [ $$rc -ne 124 ]; then
+        if [ $$rc -ne 0 ] && [ $$rc -ne 124 ] && [ $$rc -ne 137 ]; then
           exit $$rc
-        fi
-        if [ $$rc -eq 124 ]; then
-          echo "Kill matrix time-capped; publishing the partial matrix (next weekly run continues the full one)."
         fi
       # Export stats, badge, and results
       - python -m mutmut export-cicd-stats
