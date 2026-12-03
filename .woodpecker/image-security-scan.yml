@@ -178,6 +178,18 @@ steps:
         PY
           )"
           scan_target="$$image_ref"
+          # Fail with a distinct message when the pinned digest is gone from
+          # the registry (MANIFEST_UNKNOWN) instead of surfacing only as a
+          # generic transient scan error (#1384).
+          set +e
+          python3 scripts/ci/check_published_images.py "$$image_ref"
+          check_rc=$$?
+          set -e
+          if [ "$$check_rc" -eq 3 ]; then
+            echo "Published image $$image_ref is missing from the registry (MANIFEST_UNKNOWN)."
+            echo "Re-run the publish-images weekly cron (see #1379) and publish-images-update-fixture to refresh tests/fixtures/signed-images.json; failing without scanning or filing an issue (#1384)."
+            exit 1
+          fi
         else
           dockerfile="${IMAGE_DOCKERFILE}"
           context="$$(dirname "$$dockerfile")"
@@ -197,7 +209,7 @@ steps:
         set +e
         trivy image --quiet $$scan_input --scanners vuln --severity HIGH,CRITICAL \
           --ignore-unfixed --ignorefile .trivyignore --format table \
-          --output "scan-$${file_key}.txt" $$scan_target
+          --output "scan-$${file_key}.txt" $$scan_target 2> "trivy-$${file_key}.err"
         scan_rc=$$?
         set -e
         # SBOM (CycloneDX) always
@@ -205,7 +217,14 @@ steps:
           --output "sbom-$${file_key}.cdx.json" $$scan_target || true
 
         if [ "$$scan_rc" -ne 0 ]; then
+          cat "trivy-$${file_key}.err" >&2 || true
           if [ "${CI_PIPELINE_EVENT}" = "cron" ]; then
+            # A missing published digest is not a transient scan error:
+            # say so and point at the fix (#1384).
+            if grep -qE "MANIFEST_UNKNOWN|unable to find the specified image" "trivy-$${file_key}.err" 2>/dev/null; then
+              echo "Published image $$image_ref is missing from the registry (MANIFEST_UNKNOWN); re-run the publish-images weekly cron (see #1379). Failing without filing an issue (#1384)."
+              exit 1
+            fi
             if [ ! -s "scan-$${file_key}.txt" ] || ! grep -qE "Total: [1-9]" "scan-$${file_key}.txt"; then
               echo "No confirmed HIGH/CRITICAL findings in scan-$${file_key}.txt (possible transient scan error); failing without filing an issue."
               exit 1
