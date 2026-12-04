@@ -63,6 +63,20 @@ class StubRegistryHandler(BaseHTTPRequestHandler):
             self._send(404, b"{}")
 
 
+class LowercaseChallengeRegistryHandler(StubRegistryHandler):
+    """Same stub, but sends the challenge header lowercase (`www-authenticate`),
+    as registries do over HTTP/2 — the token flow must still work."""
+
+    def _challenge(self):
+        port = self.server.server_port
+        return {
+            "www-authenticate": (
+                f'Bearer realm="http://127.0.0.1:{port}/v2/token",'
+                'service="stub",scope="repository:ns/img:pull"'
+            )
+        }
+
+
 class CheckPublishedImagesTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -97,6 +111,33 @@ class CheckPublishedImagesTest(unittest.TestCase):
             f"registry.example/ns/img@{DIGEST_GONE}", self.overrides
         )
         self.assertEqual(result, "missing")
+
+    def test_lowercase_www_authenticate_header_still_triggers_token_flow(self):
+        # HTTP/2 registries (e.g. codeberg.org) send the header lowercase;
+        # a case-sensitive lookup would leave the request at 401 and misclassify
+        # a missing manifest as inconclusive instead of missing (#1384).
+        server = ThreadingHTTPServer(("127.0.0.1", 0), LowercaseChallengeRegistryHandler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f"http://127.0.0.1:{server.server_port}"
+            overrides = {"registry.example": base}
+            self.assertEqual(
+                check_published_images.check_ref(
+                    f"registry.example/ns/img@{DIGEST_PRESENT}", overrides
+                ),
+                "ok",
+            )
+            self.assertEqual(
+                check_published_images.check_ref(
+                    f"registry.example/ns/img@{DIGEST_GONE}", overrides
+                ),
+                "missing",
+            )
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+            server.server_close()
 
     def test_unreachable_registry_is_inconclusive_not_missing(self):
         result = check_published_images.check_ref(
