@@ -53,7 +53,7 @@ test-mutation:
 	python -m mutmut results
 
 lint-markdown:
-	npx --yes markdownlint-cli@0.49.0 "**/*.md" ".github/**/*.md"
+	npx --yes markdownlint-cli@0.49.0 "**/*.md"
 
 lint-yaml:
 	yamllint .

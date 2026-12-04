@@ -113,23 +113,20 @@
     },
     {
       "customType": "regex",
-      "description": "Track the Trivy CLI version pinned in CI: via trivy-action's version: input on GitHub, and via the release download URL in the Woodpecker pipelines (the action's own bundled default, which Renovate cannot see, lags behind the latest Trivy release)",
+      "description": "Track the Trivy CLI version pinned in the live Woodpecker pipelines via its release download URL (the GitHub trivy-action's own bundled default, which Renovate cannot see, lags behind the latest Trivy release)",
       "matchStrings": [
-        "version:\\s*(?<currentValue>v\\d+\\.\\d+\\.\\d+)\\s*\\n\\s*image-ref:",
         "releases/download/(?<currentValue>v[0-9.]+)/trivy_"
       ],
       "depNameTemplate": "aquasecurity/trivy",
       "datasourceTemplate": "github-releases",
       "managerFilePatterns": [
-        "/^\\.github/workflows/image-security-scan\\.yml$/",
-        "/^\\.github/workflows/publish-images\\.yml$/",
         "/^\\.woodpecker/image-security-scan\\.yml$/",
         "/^\\.woodpecker/publish-images\\.yml$/"
       ]
     },
     {
       "customType": "regex",
-      "description": "Track exact-pinned CI-only tool versions installed via pip/npx in workflow run steps, in both the dormant .github/workflows files and the live .woodpecker pipelines (not library dependencies, which intentionally use flexible ranges in pyproject.toml)",
+      "description": "Track exact-pinned CI-only tool versions installed via pip/npx in the live .woodpecker pipeline run steps (not library dependencies, which intentionally use flexible ranges in pyproject.toml)",
       "matchStrings": [
         "(?<depName>build)==(?<currentValue>\\S+)",
         "(?<depName>twine)==(?<currentValue>\\S+)",
@@ -137,8 +134,6 @@
       ],
       "datasourceTemplate": "pypi",
       "managerFilePatterns": [
-        "/^\\.github/workflows/build-python-package\\.yml$/",
-        "/^\\.github/workflows/ci\\.yml$/",
         "/^\\.woodpecker/ci\\.yml$/",
         "/^\\.woodpecker/ci-runtime\\.yml$/",
         "/^\\.woodpecker/package-smoke\\.yml$/",
@@ -154,7 +149,6 @@
       ],
       "datasourceTemplate": "npm",
       "managerFilePatterns": [
-        "/^\\.github/workflows/ci\\.yml$/",
         "/^\\.woodpecker/ci\\.yml$/",
         "/^Makefile$/",
         "/^AGENTS\\.md$/"
