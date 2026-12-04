@@ -635,7 +635,7 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         pipeline = (repo_root / ".woodpecker" / "publish-images.yml").read_text(
             encoding="utf-8"
         )
-        self.assertIn("KEEP_SHA_TAGS=", pipeline)
+        self.assertIn("KEEP_SHA_TAGS=1", pipeline)  # keep only the newest sha tag per family: the live set must fit the org quota (pipeline 414)
         self.assertIn("prune_sha_tags() {", pipeline)
         self.assertIn("skopeo list-tags", pipeline)
         self.assertIn("skopeo delete", pipeline)
