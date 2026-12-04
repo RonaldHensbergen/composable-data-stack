@@ -292,7 +292,7 @@ so the pipeline works on any agent. This is strictly opt-in:
     is wrapped in `timeout 1800s` so a hung build fails cleanly instead of
     being killed by the agent (#1376). Before pushing, `gate-publish-codeberg`
     prunes old `sha-*` tags (`skopeo list-tags` + `skopeo delete`, keeping the
-    newest 5 per family plus the tag about to be pushed, never `*-latest`) so
+    newest 1 per family plus the tag about to be pushed, never `*-latest`) so
     the org's finite package quota on codeberg.org does not fill up — pushes
     otherwise fail with `413 enforcePackagesQuota` (pipeline 399, issue #1414).
     The runtime proofs that genuinely

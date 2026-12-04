@@ -166,10 +166,10 @@ steps:
         # Retention: the codeberg.org org package quota is finite and old
         # sha tags are never reclaimed, so pushes eventually fail with
         # 413 enforcePackagesQuota (pipeline 399). Keep only the newest
-        # KEEP_SHA_TAGS sha tags per family plus the tag about to be pushed
+        # KEEP_SHA_TAGS sha tag per family plus the tag about to be pushed
         # (which tests/fixtures/signed-images.json pins by digest); delete
         # the rest so the pushes below have room. Never touch *-latest tags.
-        KEEP_SHA_TAGS=5
+        KEEP_SHA_TAGS=1
         prune_sha_tags() {
           local family="$$1" keep_tag="$$2" tags sorted n=0 t created
           tags="$$(skopeo list-tags "docker://$$ref" 2>/dev/null | jq -r --arg fam "$$family" '.Tags[]? | select(startswith($$fam))' || true)"
