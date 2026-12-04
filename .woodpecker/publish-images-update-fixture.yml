@@ -22,7 +22,9 @@ steps:
       FORGEJO_TOKEN:
         from_secret: codeberg_token
     commands:
-      - apk add --no-cache git jq curl python3 bash >/dev/null 2>&1 || true
+      # quay.io/skopeo/stable is UBI-based: use microdnf (apk does not exist
+      # there); openssl-libs provides libssl.so.3 which the fj binary needs
+      - microdnf install -y git jq curl python3 bash openssl-libs >/dev/null
       - bash .forgejo/lib/setup-fj.sh
 
   - name: update-fixture
@@ -40,6 +42,8 @@ steps:
       FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
     commands:
       - . .forgejo/lib/api.sh
+      # python3 + git for the fixture rewrite / commit-push below (UBI image)
+      - microdnf install -y python3 git >/dev/null
       - |
         set -euo pipefail
         # registry logins for skopeo
