@@ -720,6 +720,10 @@ class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
             install_idx,
             "update-fixture step must install python3 via apk add (#1397)",
         )
+        # the step image is UBI-based (no apk): the apk line must be non-fatal,
+        # otherwise the step dies with "apk: command not found" before the
+        # microdnf install runs (pipeline 423)
+        self.assertIn("|| true", self.commands[install_idx])
         self.assertLess(
             install_idx,
             heredoc_idx,

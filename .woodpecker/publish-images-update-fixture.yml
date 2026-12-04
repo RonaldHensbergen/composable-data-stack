@@ -46,7 +46,10 @@ steps:
       # skopeo/stable image's missing bash/python3/git/jq/curl must be
       # installed here — otherwise the heredoc below dies with "python3:
       # command not found" (exit 127, pipeline #333, issue #1397).
-      - apk add --no-cache bash git jq curl python3 >/dev/null
+      # NB: quay.io/skopeo/stable is UBI-based and has no apk — the apk line
+      # must not fail the step (pipeline 423: "apk: command not found"); the
+      # microdnf install below is the one that actually provides the tools
+      - apk add --no-cache bash git jq curl python3 >/dev/null 2>&1 || true
       - command -v bash skopeo git jq curl python3
       - . .forgejo/lib/api.sh
       # UBI image: curl+jq for fj_api (api.sh), python3+git for the fixture
