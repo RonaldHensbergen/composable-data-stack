@@ -41,11 +41,11 @@ steps:
     commands:
       # Each Woodpecker step runs in a fresh container and only the workspace
       # persists between steps (see .forgejo/lib/setup-fj.sh), so the
-      # skopeo/stable image's missing python3/git/jq/curl must be installed
-      # here — otherwise the heredoc below dies with "python3: command not
-      # found" (exit 127, pipeline #333, issue #1397).
-      - apk add --no-cache bash git jq curl python3
-      - command -v skopeo git jq curl python3
+      # skopeo/stable image's missing bash/python3/git/jq/curl must be
+      # installed here — otherwise the heredoc below dies with "python3:
+      # command not found" (exit 127, pipeline #333, issue #1397).
+      - apk add --no-cache bash git jq curl python3 >/dev/null
+      - command -v bash skopeo git jq curl python3
       - . .forgejo/lib/api.sh
       - |
         set -euo pipefail

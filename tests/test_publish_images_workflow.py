@@ -663,9 +663,10 @@ class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
             heredoc_idx,
             "python3 must be installed before the python3 heredoc runs",
         )
-        # the step also shells out to git, jq and curl (fixture commit, PR
-        # lookup) — those must be installed in the same fresh container
-        for tool in ("git", "jq", "curl"):
+        # the step also shells out to bash (pipefail), git, jq and curl
+        # (fixture commit, PR lookup) — those must be installed in the same
+        # fresh container
+        for tool in ("bash", "git", "jq", "curl"):
             self.assertIn(
                 tool,
                 self.commands[install_idx],
@@ -683,6 +684,12 @@ class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
         ]
         self.assertTrue(
             checks, "update-fixture step must verify skopeo/python3 availability"
+        )
+        # bash is needed for `set -euo pipefail` in the heredoc blocks
+        self.assertIn(
+            "bash",
+            self.commands[max(checks)],
+            "command -v must also verify bash (pipefail) (#1397)",
         )
         self.assertLess(
             max(checks), heredoc_idx, "tool check must run before the heredoc"
