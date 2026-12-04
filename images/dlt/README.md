@@ -1,6 +1,6 @@
 # CDS dlt Image
 
-Custom image for the [Composable Data Stack (CDS)](https://github.com/RonaldHensbergen/composable-data-stack)
+Custom image for the [Composable Data Stack (CDS)](https://codeberg.org/composable-data-stack/composable-data-stack)
 `modules-experimental/ingestion/dlt` module. Runs a bind-mounted Python
 pipeline script with [dlt (data load tool)](https://dlthub.com/) as a
 one-shot job, loading into a consumed warehouse contract — a `sql-database`
@@ -51,7 +51,7 @@ if/when another warehouse module is added.
 
 ## Source
 
-- Dockerfile and supporting files: [`images/dlt`](https://github.com/RonaldHensbergen/composable-data-stack/tree/main/images/dlt)
-- Module definition: [`modules-experimental/ingestion/dlt/module.yaml`](https://github.com/RonaldHensbergen/composable-data-stack/tree/main/modules-experimental/ingestion/dlt)
-- Sample pipeline: [`workdirs/dlt/pipeline.py`](https://github.com/RonaldHensbergen/composable-data-stack/tree/main/workdirs/dlt/pipeline.py)
-- Issues and contributions: [RonaldHensbergen/composable-data-stack](https://github.com/RonaldHensbergen/composable-data-stack/issues)
+- Dockerfile and supporting files: [`images/dlt`](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/images/dlt)
+- Module definition: [`modules-experimental/ingestion/dlt/module.yaml`](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/modules-experimental/ingestion/dlt)
+- Sample pipeline: [`workdirs/dlt/pipeline.py`](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/workdirs/dlt/pipeline.py)
+- Issues and contributions: [composable-data-stack/composable-data-stack](https://codeberg.org/composable-data-stack/composable-data-stack/issues)

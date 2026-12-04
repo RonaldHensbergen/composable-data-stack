@@ -37,7 +37,7 @@ endpoint/bucket, encryption key from a profile secret, schedule,
 retention); no restic config file is used.
 
 Restore and restore-verification procedures are documented in
-[docs/backup-restore.md](../../docs/backup-restore.md) and the module
+[docs/backup-restore.md](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/docs/backup-restore.md) and the module
 README.
 
 The Trivy scan workflow picks the Dockerfile up automatically

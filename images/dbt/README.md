@@ -1,6 +1,6 @@
 # CDS dbt Image
 
-Custom image for the [Composable Data Stack (CDS)](https://github.com/RonaldHensbergen/composable-data-stack)
+Custom image for the [Composable Data Stack (CDS)](https://codeberg.org/composable-data-stack/composable-data-stack)
 `modules/transformation/dbt` module. Runs `dbt-core` against a
 consumed target warehouse -- a `sql-database` contract (e.g. the `postgres`
 module) or a `file-database` contract (e.g. the `duckdb` module), selected
@@ -68,6 +68,6 @@ integration.
 
 ## Source
 
-- Dockerfile and supporting files: [`images/dbt`](https://github.com/RonaldHensbergen/composable-data-stack/tree/main/images/dbt)
-- Module definition: [`modules/transformation/dbt/module.yaml`](https://github.com/RonaldHensbergen/composable-data-stack/tree/main/modules/transformation/dbt)
-- Issues and contributions: [RonaldHensbergen/composable-data-stack](https://github.com/RonaldHensbergen/composable-data-stack/issues)
+- Dockerfile and supporting files: [`images/dbt`](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/images/dbt)
+- Module definition: [`modules/transformation/dbt/module.yaml`](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/modules/transformation/dbt)
+- Issues and contributions: [composable-data-stack/composable-data-stack](https://codeberg.org/composable-data-stack/composable-data-stack/issues)

@@ -26,7 +26,7 @@ rendered by the module (stanza, repository path, cipher key from a profile
 secret, retention); no `pgbackrest.conf` is used.
 
 Restore and restore-verification procedures are documented in
-[docs/backup-restore.md](../../docs/backup-restore.md) and the module README.
+[docs/backup-restore.md](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/docs/backup-restore.md) and the module README.
 
 Registry publishing (like the dagster/superset images) is intentionally not
 wired up yet; profiles build this image locally via the module's compose
