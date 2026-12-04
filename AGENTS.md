@@ -248,7 +248,7 @@ script, mention it explicitly to Ronald — on repetition it becomes a helper in
   `coverage run -m unittest discover -s tests -p "test_*.py" -v && coverage report -m`;
   coverage is scoped to `cli/` and must remain at least 80%.
 - Lint Markdown with
-  `npx --yes markdownlint-cli@0.49.0 "**/*.md" ".github/**/*.md"`, YAML with
+  `npx --yes markdownlint-cli@0.49.0 "**/*.md"`, YAML with
   `yamllint .`, Python deprecations with `ruff check .` (configured for
   Ruff's `UP` pyupgrade rules only), and Renovate config with
   `npx --yes --package renovate@45.1.1 -- renovate-config-validator --strict renovate.json`
