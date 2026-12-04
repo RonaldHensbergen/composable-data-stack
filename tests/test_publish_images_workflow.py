@@ -661,6 +661,29 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         # and the prune deletes a mangled tag (pipeline 417)
         self.assertIn("tr -d ' '", pipeline)
 
+    def test_codeberg_publish_disabled_dockerhub_is_registry_of_record(self) -> None:
+        # The codeberg.org org package quota is exhausted (413
+        # enforcePackagesQuota, pipelines 399/412/414/417/420), so the
+        # codeberg.org push+sign must be disabled by default and
+        # publish-dockerhub must push the gated docker-archive tar straight
+        # to docker.io instead of copying from codeberg.org.
+        repo_root = Path(__file__).resolve().parent.parent
+        doc = yaml.safe_load(
+            (repo_root / ".woodpecker" / "publish-images.yml").read_text(encoding="utf-8")
+        )
+        gate = next(s for s in doc["steps"] if s.get("name") == "gate-publish-codeberg")
+        self.assertEqual(gate["environment"].get("PUBLISH_CODEBERG"), "false")
+        gate_cmd = gate["commands"][0]
+        self.assertIn('if [ "$${PUBLISH_CODEBERG:-false}" = "true" ]; then', gate_cmd)
+        # the trivy gate must stay unconditional (outside the if)
+        self.assertLess(gate_cmd.index("trivy image --quiet --input"),
+                        gate_cmd.index('if [ "$${PUBLISH_CODEBERG'))
+        dh = next(s for s in doc["steps"] if s.get("name") == "publish-dockerhub")
+        dh_cmd = dh["commands"][0]
+        self.assertNotIn("src_ref", dh_cmd)
+        self.assertNotIn("codeberg_token", yaml.dump(dh["environment"]))
+        self.assertIn('skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:', dh_cmd)
+
 
 class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
     """Guard for issue #1397: the update-fixture step of
