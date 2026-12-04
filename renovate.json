@@ -44,7 +44,7 @@
       "matchStrings": [
         "(?<depName>[\\w./-]+)@(?<currentValue>v[\\w.-]+)"
       ],
-      "datasourceTemplate": "golang",
+      "datasourceTemplate": "go",
       "managerFilePatterns": [
         "/^images/restic/Dockerfile$/"
       ]
