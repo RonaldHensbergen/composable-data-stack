@@ -39,6 +39,13 @@ steps:
       FORGEJO_API_URL: https://codeberg.org/api/v1
       FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
     commands:
+      # Each Woodpecker step runs in a fresh container and only the workspace
+      # persists between steps (see .forgejo/lib/setup-fj.sh), so the
+      # skopeo/stable image's missing python3/git/jq/curl must be installed
+      # here — otherwise the heredoc below dies with "python3: command not
+      # found" (exit 127, pipeline #333, issue #1397).
+      - apk add --no-cache bash git jq curl python3
+      - command -v skopeo git jq curl python3
       - . .forgejo/lib/api.sh
       - |
         set -euo pipefail

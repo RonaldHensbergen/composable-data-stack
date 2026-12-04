@@ -623,5 +623,71 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         self.assertEqual(pipeline.count("export DOCKER_CONFIG="), 2)
 
 
+class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
+    """Guard for issue #1397: the update-fixture step of
+    .woodpecker/publish-images-update-fixture.yml runs a python3 heredoc, but
+    each Woodpecker step starts a fresh container from quay.io/skopeo/stable,
+    which has no python3 on PATH — pipeline #333 died with exit 127
+    ("python3: command not found"). The step must install python3 (and the
+    git/jq/curl it also uses) before running the heredoc."""
+
+    def setUp(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        pipeline_path = (
+            repo_root / ".woodpecker" / "publish-images-update-fixture.yml"
+        )
+        self.doc = yaml.safe_load(pipeline_path.read_text(encoding="utf-8"))
+        self.step = next(
+            s for s in self.doc["steps"] if s.get("name") == "update-fixture"
+        )
+        self.commands = [str(c) for c in self.step["commands"]]
+
+    def test_update_fixture_step_installs_python3_before_the_heredoc(self) -> None:
+        heredoc_idx = next(
+            i for i, c in enumerate(self.commands) if "python3 - <<'PY'" in c
+        )
+        install_idx = next(
+            (
+                i
+                for i, c in enumerate(self.commands)
+                if c.startswith("apk add") and "python3" in c
+            ),
+            None,
+        )
+        self.assertIsNotNone(
+            install_idx,
+            "update-fixture step must install python3 via apk add (#1397)",
+        )
+        self.assertLess(
+            install_idx,
+            heredoc_idx,
+            "python3 must be installed before the python3 heredoc runs",
+        )
+        # the step also shells out to git, jq and curl (fixture commit, PR
+        # lookup) — those must be installed in the same fresh container
+        for tool in ("git", "jq", "curl"):
+            self.assertIn(
+                tool,
+                self.commands[install_idx],
+                f"update-fixture step must also install {tool} (#1397)",
+            )
+
+    def test_update_fixture_step_verifies_tool_availability(self) -> None:
+        heredoc_idx = next(
+            i for i, c in enumerate(self.commands) if "python3 - <<'PY'" in c
+        )
+        checks = [
+            i
+            for i, c in enumerate(self.commands)
+            if c.startswith("command -v") and "python3" in c and "skopeo" in c
+        ]
+        self.assertTrue(
+            checks, "update-fixture step must verify skopeo/python3 availability"
+        )
+        self.assertLess(
+            max(checks), heredoc_idx, "tool check must run before the heredoc"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
