@@ -36,7 +36,7 @@ RUN wget -qO /tmp/restic.tar.gz "https://codeload.github.com/restic/restic/tar.g
     && rm /tmp/restic.tar.gz \
     && go get github.com/go-jose/go-jose/v4@v4.1.6 \
                github.com/klauspost/compress@v1.20.2 \
-               golang.org/x/crypto@v0.58.0 \
+               golang.org/x/crypto@v0.59.0 \
                golang.org/x/net@v0.62.0 \
                golang.org/x/text@v0.43.0 \
                google.golang.org/grpc@v1.83.2 \
