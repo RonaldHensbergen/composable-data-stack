@@ -163,6 +163,33 @@ steps:
           exit 1
         fi
 
+        # Retention: the codeberg.org org package quota is finite and old
+        # sha tags are never reclaimed, so pushes eventually fail with
+        # 413 enforcePackagesQuota (pipeline 399). Keep only the newest
+        # KEEP_SHA_TAGS sha tags per family plus the tag about to be pushed
+        # (which tests/fixtures/signed-images.json pins by digest); delete
+        # the rest so the pushes below have room. Never touch *-latest tags.
+        KEEP_SHA_TAGS=5
+        prune_sha_tags() {
+          local family="$$1" keep_tag="$$2" tags sorted n=0 t created
+          tags="$$(skopeo list-tags "docker://$$ref" 2>/dev/null | jq -r --arg fam "$$family" '.Tags[]? | select(startswith($$fam))' || true)"
+          [ -n "$$tags" ] || return 0
+          sorted="$$(while IFS= read -r t; do
+            created="$$(skopeo inspect --format '{{.Created}}' "docker://$$ref:$$t" 2>/dev/null || echo '')"
+            printf '%s %s\n' "$${created:-1970-01-01T00:00:00Z}" "$$t"
+          done <<< "$$tags" | sort -r | awk '{print $$2}')"
+          while IFS= read -r t; do
+            n="$$((n + 1))"
+            if [ "$$n" -le "$$KEEP_SHA_TAGS" ] || [ "$$t" = "$$keep_tag" ]; then continue; fi
+            echo "pruning old tag $$ref:$$t (keeping newest $$KEEP_SHA_TAGS of family $$family)"
+            skopeo delete "docker://$$ref:$$t" || echo "warning: failed to delete $$ref:$$t" >&2
+          done <<< "$$sorted"
+        }
+        prune_sha_tags "$${prefix}sha-" "$${prefix}sha-$${sha12}"
+        if [ "$$variant" = "hardened" ]; then
+          prune_sha_tags "alpine-sha-" "alpine-sha-$${sha12}"
+        fi
+
         # push all tags from the gated tar (retry: transient registry errors
         # like "unknown blob", 504s)
         retry_push() {
