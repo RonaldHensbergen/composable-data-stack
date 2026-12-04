@@ -110,6 +110,11 @@ steps:
   - name: gate-publish-codeberg
     image: docker:29-cli
     environment:
+      # codeberg.org publish is DISABLED: the org package quota is exhausted
+      # and every blob upload fails with 413 enforcePackagesQuota (pipelines
+      # 399/412/414/417/420). Docker Hub (publish-dockerhub) is the registry
+      # of record. Set to "true" to re-enable the codeberg.org push+sign.
+      PUBLISH_CODEBERG: "false"
       REGISTRY: codeberg.org
       REGISTRY_USER: RonaldHensbergen
       REGISTRY_TOKEN:
@@ -142,16 +147,9 @@ steps:
         file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$${variant}"
         scan_tar="scan-$${file_key}.tar"
 
-        # skopeo (containers/image) and cosign (go-containerregistry) must
-        # share one auth file: point DOCKER_CONFIG at a known path, otherwise
-        # skopeo's login is invisible to cosign and cosign signs anonymously
-        # (the registry then answers 401 reqPackageAccess on the signature
-        # blob upload, pipeline 326)
-        export DOCKER_CONFIG="$$PWD/.ci-tmp/docker"
-        mkdir -p "$$DOCKER_CONFIG"
-        echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
-
         # gate: scan the exact image about to be published, BEFORE any push
+        # (the gate is registry-independent and always runs, also when the
+        # codeberg.org publish below is disabled)
         set +e
         trivy image --quiet --input "$$scan_tar" --scanners vuln --severity HIGH,CRITICAL \
           --ignore-unfixed --ignorefile .trivyignore --format table --output "gate-$${file_key}.txt"
@@ -162,6 +160,18 @@ steps:
           cat "gate-$${file_key}.txt" || true
           exit 1
         fi
+
+        # Everything below publishes to codeberg.org and is skipped unless
+        # PUBLISH_CODEBERG=true (quota exhausted, see step environment).
+        if [ "$${PUBLISH_CODEBERG:-false}" = "true" ]; then
+        # skopeo (containers/image) and cosign (go-containerregistry) must
+        # share one auth file: point DOCKER_CONFIG at a known path, otherwise
+        # skopeo's login is invisible to cosign and cosign signs anonymously
+        # (the registry then answers 401 reqPackageAccess on the signature
+        # blob upload, pipeline 326)
+        export DOCKER_CONFIG="$$PWD/.ci-tmp/docker"
+        mkdir -p "$$DOCKER_CONFIG"
+        echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
 
         # Retention: the codeberg.org org package quota is finite and old
         # sha tags are never reclaimed, so pushes eventually fail with
@@ -252,14 +262,11 @@ steps:
         echo "### Signed image fixture: ${IMAGE_NAME}${IMAGE_VARIANT:+ (${IMAGE_VARIANT})}"
         echo "- digest: \`$$digest\`"
         echo "- trust: key-based cosign (COSIGN_PUBLIC_KEY), see docs/ci-codeberg.md"
+        fi
 
   - name: publish-dockerhub
     image: docker:29-cli
     environment:
-      REGISTRY: codeberg.org
-      REGISTRY_USER: RonaldHensbergen
-      REGISTRY_TOKEN:
-        from_secret: codeberg_token
       DOCKERHUB_USERNAME:
         from_secret: dockerhub_username
       DOCKERHUB_TOKEN:
@@ -299,19 +306,19 @@ steps:
         alpine_tag=""; alpine_latest_tag=""
         if [ "$$variant" = "hardened" ]; then alpine_tag="alpine-$${base_version}"; alpine_latest_tag="alpine-latest"; fi
 
-        owner="$$(echo "${CI_REPO_OWNER}" | tr '[:upper:]' '[:lower:]')"
-        src_ref="$$REGISTRY/$${owner}/cds-${IMAGE_NAME}"
         ref="docker.io/$${DOCKERHUB_USERNAME}/${IMAGE_NAME}"
         sha12="${CI_COMMIT_SHA:0:12}"
+        file_key="${IMAGE_NAME}"; [ -n "$$variant" ] && file_key="${IMAGE_NAME}-$$variant"
+        scan_tar="scan-$${file_key}.tar"
 
-        # The image was already built once (kaniko) and gated on codeberg.org;
-        # copy the pushed codeberg tags to Docker Hub (registry-to-registry,
-        # no daemon) instead of building again.
-        # shared DOCKER_CONFIG so cosign sees the skopeo logins (see the
+        # The image was already built once (kaniko) and gated in the
+        # gate-publish-codeberg step; push the gated docker-archive tar
+        # straight to Docker Hub (codeberg.org publish is disabled — its org
+        # quota is exhausted; Docker Hub is the registry of record).
+        # shared DOCKER_CONFIG so cosign sees the skopeo login (see the
         # gate-publish-codeberg step; pipeline 326 401 reqPackageAccess)
         export DOCKER_CONFIG="$$PWD/.ci-tmp/docker"
         mkdir -p "$$DOCKER_CONFIG"
-        echo "$$REGISTRY_TOKEN" | skopeo login -u "$$REGISTRY_USER" --password-stdin "$$REGISTRY"
         echo "$$DOCKERHUB_TOKEN" | skopeo login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
 
         retry_push() {
@@ -323,12 +330,12 @@ steps:
             sleep "$$delay"; delay=$$((delay * 2))
           done
         }
-        retry_push skopeo copy "docker://$$src_ref:$${prefix}sha-$${sha12}" "docker://$$ref:$$tag"
-        retry_push skopeo copy "docker://$$src_ref:$${prefix}sha-$${sha12}" "docker://$$ref:$$latest_tag"
-        retry_push skopeo copy "docker://$$src_ref:$${prefix}sha-$${sha12}" "docker://$$ref:$${prefix}sha-$${sha12}"
+        retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:$$tag"
+        retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:$$latest_tag"
+        retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:$${prefix}sha-$${sha12}"
         if [ -n "$$alpine_tag" ]; then
-          retry_push skopeo copy "docker://$$src_ref:alpine-sha-$${sha12}" "docker://$$ref:$$alpine_tag"
-          retry_push skopeo copy "docker://$$src_ref:alpine-sha-$${sha12}" "docker://$$ref:$$alpine_latest_tag"
+          retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:$$alpine_tag"
+          retry_push skopeo copy "docker-archive:$$scan_tar" "docker://$$ref:$$alpine_latest_tag"
         fi
 
         digest="$$(skopeo inspect --format '{{.Digest}}' "docker://$$ref:$${prefix}sha-$${sha12}")"
