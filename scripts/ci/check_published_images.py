@@ -34,6 +34,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from email.message import Message
 from pathlib import Path
 
 MANIFEST_ACCEPT = ", ".join(
@@ -62,14 +63,16 @@ def parse_ref(ref: str) -> tuple[str, str, str] | None:
     return match.group("host"), match.group("repo"), match.group("digest")
 
 
-def _request(url: str, headers: dict[str, str], timeout: float) -> tuple[int, dict, bytes]:
+def _request(url: str, headers: dict[str, str], timeout: float) -> tuple[int, Message, bytes]:
     # scheme is restricted to http(s) by _check_url in the caller
     req = urllib.request.Request(url, headers={**headers, "User-Agent": "cds-ci/1.0"})  # noqa: S310
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
-            return resp.status, dict(resp.headers.items()), resp.read()
+            return resp.status, resp.headers, resp.read()
     except urllib.error.HTTPError as err:
-        return err.code, dict(err.headers.items()), err.read()
+        code, headers, body = err.code, err.headers, err.read()
+        err.close()
+        return code, headers, body
 
 
 def _check_url(url: str) -> str | None:
@@ -132,8 +135,11 @@ def check_ref(
     headers = {"Accept": MANIFEST_ACCEPT}
     try:
         status, resp_headers, body = _request(url, headers, timeout)
-        if status == 401 and "WWW-Authenticate" in resp_headers:
-            token = _bearer_token(resp_headers["WWW-Authenticate"], timeout)
+        # HTTPMessage.get() is case-insensitive: over HTTP/2 registries send
+        # the header lowercase (www-authenticate), which broke the token flow
+        # when looked up case-sensitively (#1384 follow-up).
+        if status == 401 and resp_headers.get("WWW-Authenticate"):
+            token = _bearer_token(resp_headers.get("WWW-Authenticate", ""), timeout)
             if token:
                 status, _, body = _request(
                     url, {**headers, "Authorization": f"Bearer {token}"}, timeout
