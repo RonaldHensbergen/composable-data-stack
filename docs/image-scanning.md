@@ -77,12 +77,16 @@ PR (#1048).
 
 Two supporting locks follow the same rules: `images/superset/requirements-uv.txt`
 (the `uv` that performs the hash-verified Superset install) and
-`images/dbt/requirements-build.txt` (`packaging`, the only build requirement of
-`dbt-core-experimental-parser`). That package publishes only an sdist, a
+`images/dbt/requirements-build.txt` (`packaging`, the build requirement of
+`dbt-core-experimental-parser`, plus `setuptools`/`wheel` as the build backend
+for the `psycopg2-binary` sdist). That package publishes only an sdist, a
 download-at-install shim whose build backend verifies the wheel it fetches
 against a sha256 shipped in the hash-verified sdist. The dbt image installs the
 build lock first and then builds with `--no-build-isolation`, so pip never
-fetches build requirements unhashed. The `dlt`, Dagster base, and Superset
+fetches build requirements unhashed. `psycopg2-binary` itself is installed with
+`--no-binary` so its C extension is compiled for the exact build interpreter —
+a prebuilt wheel whose extension suffix does not match the interpreter fails the
+build-time import check with `No module named 'psycopg2._psycopg'`. The `dlt`, Dagster base, and Superset
 installs refuse source builds (`--only-binary=:all:` / `--no-build`); the
 Alpine-based hardened Dagster image cannot, because some dependencies have no
 musllinux wheels. Superset's lock intentionally raises some packages (for CVE
