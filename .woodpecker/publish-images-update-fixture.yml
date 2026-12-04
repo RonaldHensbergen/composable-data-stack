@@ -42,8 +42,9 @@ steps:
       FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
     commands:
       - . .forgejo/lib/api.sh
-      # python3 + git for the fixture rewrite / commit-push below (UBI image)
-      - microdnf install -y python3 git >/dev/null
+      # UBI image: curl+jq for fj_api (api.sh), python3+git for the fixture
+      # rewrite / commit-push, openssl-libs for the fj binary's libssl.so.3
+      - microdnf install -y curl jq python3 git openssl-libs >/dev/null
       - |
         set -euo pipefail
         # registry logins for skopeo
