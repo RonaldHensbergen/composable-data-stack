@@ -622,6 +622,37 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         # 401 reqPackageAccess on the signature blob upload (pipeline 326)
         self.assertEqual(pipeline.count("export DOCKER_CONFIG="), 2)
 
+    def test_woodpecker_gate_prunes_old_sha_tags_before_push(self) -> None:
+        # Pipeline 399 failed at the skopeo copy push with
+        # 413 enforcePackagesQuota: the org's container-package quota on
+        # codeberg.org filled up because old sha-* tags were never pruned.
+        # The gate-publish-codeberg step must list the repo's tags, keep the
+        # newest KEEP_SHA_TAGS per sha family plus the tag it is about to
+        # push (the one pinned by digest in tests/fixtures/signed-images.json)
+        # and skopeo-delete the rest — before the first push, and never
+        # touching *-latest tags.
+        repo_root = Path(__file__).resolve().parent.parent
+        pipeline = (repo_root / ".woodpecker" / "publish-images.yml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("KEEP_SHA_TAGS=", pipeline)
+        self.assertIn("prune_sha_tags() {", pipeline)
+        self.assertIn("skopeo list-tags", pipeline)
+        self.assertIn("skopeo delete", pipeline)
+        # only sha-* families are pruned (never *-latest): the tag filter
+        # selects on the family prefix, and the two call sites pass the
+        # base and alpine sha families with the about-to-push tag as keep
+        self.assertIn("select(startswith($$fam))", pipeline)
+        self.assertIn('prune_sha_tags "$${prefix}sha-" "$${prefix}sha-$${sha12}"', pipeline)
+        self.assertIn('prune_sha_tags "alpine-sha-" "alpine-sha-$${sha12}"', pipeline)
+        # pruning happens in gate-publish-codeberg only, before the first push
+        self.assertEqual(pipeline.count("prune_sha_tags() {"), 1)
+        self.assertLess(
+            pipeline.index("prune_sha_tags \""),
+            pipeline.index('retry_push skopeo copy "docker-archive:'),
+            "tag pruning must run before the first skopeo copy push",
+        )
+
 
 class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
     """Guard for issue #1397: the update-fixture step of
