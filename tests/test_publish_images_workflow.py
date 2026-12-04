@@ -652,6 +652,10 @@ class PublishImagesWorkflowTest(unittest.TestCase):
             pipeline.index('retry_push skopeo copy "docker-archive:'),
             "tag pruning must run before the first skopeo copy push",
         )
+        # the step shell is busybox ash (/bin/sh): no <<< here-strings, or the
+        # prune block dies with "syntax error: unexpected redirection"
+        # (pipeline 406)
+        self.assertNotIn("<<<", pipeline.replace("no <<< here-strings", ""))
 
 
 class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
