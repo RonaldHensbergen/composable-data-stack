@@ -3,10 +3,10 @@
 [![Docker Pulls](https://img.shields.io/docker/pulls/ronaldsoeverein/superset)](https://hub.docker.com/r/ronaldsoeverein/superset)
 [![Docker Image Size](https://img.shields.io/docker/image-size/ronaldsoeverein/superset/latest)](https://hub.docker.com/r/ronaldsoeverein/superset)
 [![Docker Image Version](https://img.shields.io/docker/v/ronaldsoeverein/superset?sort=date)](https://hub.docker.com/r/ronaldsoeverein/superset/tags)
-[![Build Status](https://img.shields.io/github/actions/workflow/status/RonaldHensbergen/composable-data-stack/publish-images.yml?branch=main&label=build)](https://github.com/RonaldHensbergen/composable-data-stack/actions/workflows/publish-images.yml)
-[![GitHub Repo](https://img.shields.io/badge/GitHub-source-181717?logo=github)](https://github.com/RonaldHensbergen/composable-data-stack)
+[![Build Status](https://ci.codeberg.org/api/badges/18475/status.svg?branch=main)](https://ci.codeberg.org/repos/18475)
+[![Codeberg](https://img.shields.io/badge/Codeberg-source-1f6feb?logo=codeberg)](https://codeberg.org/composable-data-stack/composable-data-stack)
 
-Apache Superset image built for the [Composable Data Stack (CDS)](https://github.com/RonaldHensbergen/composable-data-stack) `bi/superset` module.
+Apache Superset image built for the [Composable Data Stack (CDS)](https://codeberg.org/composable-data-stack/composable-data-stack) `bi/superset` module.
 
 > This image is normally built and wired automatically by CDS profiles via `cds render` / `cds up`, which generate the matching `docker-compose.yml` and Superset configuration. The examples below show how to run it directly if you want to use it outside of CDS.
 
@@ -149,6 +149,6 @@ services:
 
 ## Source
 
-- Dockerfile and supporting files: [`images/superset`](https://github.com/RonaldHensbergen/composable-data-stack/tree/main/images/superset)
-- Module definition: [`modules/bi/superset/module.yaml`](https://github.com/RonaldHensbergen/composable-data-stack/tree/main/modules/bi/superset)
-- Issues and contributions: [RonaldHensbergen/composable-data-stack](https://github.com/RonaldHensbergen/composable-data-stack/issues)
+- Dockerfile and supporting files: [`images/superset`](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/images/superset)
+- Module definition: [`modules/bi/superset/module.yaml`](https://codeberg.org/composable-data-stack/composable-data-stack/src/branch/main/modules/bi/superset)
+- Issues and contributions: [composable-data-stack/composable-data-stack](https://codeberg.org/composable-data-stack/composable-data-stack/issues)
