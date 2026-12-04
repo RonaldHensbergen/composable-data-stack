@@ -232,6 +232,10 @@ docker-compose.objstore-proof.yml
 # Container logs collected by the Docker smoke test on failure
 /smoke-logs/
 
+# docker-archive tars written by kaniko-build.sh --tar-path in the repo root
+# when running a publish-images build step locally (CI workspaces are ephemeral)
+/scan-*.tar
+
 # Generated Helm output and per-worktree local-cluster credentials
 /chart/
 /.k3d/
