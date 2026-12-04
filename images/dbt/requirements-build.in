@@ -1,4 +1,9 @@
-# Build requirement of the dbt-core-experimental-parser sdist (a download-at-install
-# shim that has no wheel on PyPI). It is installed from this hash lock and the
-# sdist is built with --no-build-isolation, so pip never fetches it unhashed.
+# Build requirements of the sdists installed with --no-build-isolation:
+# packaging for the dbt-core-experimental-parser sdist (a download-at-install
+# shim that has no wheel on PyPI), and setuptools/wheel as the build backend
+# for the psycopg2-binary sdist (Python 3.14 venvs ship pip only, no
+# setuptools). Installed from this hash lock, so pip never fetches them
+# unhashed.
 packaging>=24
+setuptools>=75
+wheel>=0.45

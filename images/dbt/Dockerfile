@@ -7,6 +7,17 @@ WORKDIR /app
 RUN python -m venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
+# psycopg2-binary is built from source (--no-binary below) so its C extension
+# is compiled for the exact build interpreter: on some CI agents pip's
+# platform detection misfires and it installs a prebuilt wheel whose extension
+# suffix the interpreter cannot import, failing the import check with
+# "No module named 'psycopg2._psycopg'". Building from source needs gcc, the
+# libc headers and pg_config.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gcc libc6-dev libpq-dev \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
 COPY images/dbt/requirements-build.txt images/dbt/requirements.txt ./
 # Uninstall pip once dependencies are installed. pip bundles its own
 # internal CycloneDX SBOM (pip/_vendor/bom.cdx.json) listing its *vendored*
@@ -29,8 +40,12 @@ COPY images/dbt/requirements-build.txt images/dbt/requirements.txt ./
 # the hash-verified sdist). Its only build requirement, packaging, is
 # installed from requirements-build.txt and the build runs with
 # --no-build-isolation, so pip never fetches build dependencies unhashed.
+# setuptools/wheel in requirements-build.txt are the build backend for the
+# psycopg2-binary sdist (Python 3.14 venvs ship pip only, no setuptools).
+# --no-binary psycopg2-binary forces that sdist build; its hash is in
+# requirements.txt, so --require-hashes still covers it.
 RUN python -m pip install --no-cache-dir --require-hashes -r requirements-build.txt && \
-    python -m pip install --no-cache-dir --no-build-isolation --require-hashes -r requirements.txt && \
+    python -m pip install --no-cache-dir --no-build-isolation --require-hashes --no-binary psycopg2-binary -r requirements.txt && \
     python -c "import dbt.adapters.postgres, dbt.adapters.duckdb" && \
     python -m pip uninstall --yes pip
 
@@ -47,9 +62,12 @@ ENV HOME=/home/dbt \
 
 # Pull in trixie-security fixes (e.g. libssl3t64) not yet baked into the
 # pinned python:3.14-slim digest, matching images/superset/base/Dockerfile's
-# apt-get upgrade pattern.
+# apt-get upgrade pattern. libpq5 is the runtime dependency of the
+# source-built psycopg2 extension (the -binary wheels bundle libpq; the
+# locally compiled one links it dynamically).
 RUN apt-get update \
     && apt-get upgrade -y --no-install-recommends \
+    && apt-get install -y --no-install-recommends libpq5 \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
