@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "refreshRequired": false,
   "refreshInstructions": "Refreshed automatically by the update-fixture step in .woodpecker/publish-images-update-fixture.yml (Codeberg Woodpecker) after each successful publish.",
-  "updated": "2026-11-20",
+  "updated": "2026-12-04",
   "source": "https://codeberg.org/composable-data-stack/composable-data-stack/blob/branch/main/.woodpecker/publish-images.yml",
   "trustRoot": {
     "registries": [
@@ -17,7 +17,7 @@
   "images": {
     "cds-dagster": {
       "repository": "codeberg.org/composable-data-stack/cds-dagster",
-      "digest": "sha256:4fd613b8358751a161b2b5b0231474343d9d65511060fec5ac101519ec219fa1",
+      "digest": "sha256:7f0e45cf40c72b5549226937d0e60318df1f6abad1d8fc630d67672c12f31a08",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
@@ -25,35 +25,35 @@
     "cds-dagster-hardened": {
       "repository": "codeberg.org/composable-data-stack/cds-dagster",
       "tagPrefix": "hardened-",
-      "digest": "sha256:3cfdcc8983066dea2953297d91a91391af4c024cea46c7d7206e9d925c2702e7",
+      "digest": "sha256:ba9be93bdb2e0356ab8d8559c38922c355f96893ed6e6b472f7d8ba9a9268af5",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "cds-superset": {
       "repository": "codeberg.org/composable-data-stack/cds-superset",
-      "digest": "sha256:7dd87cc420e4351c3278aa9e6c7f0d44c7647f7a93d7627f162e781fb8aeb66a",
+      "digest": "sha256:4cda57b6dfc6843a12c52fb2a303658367749baf1aa63c82899b5d732d878de6",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "cds-dbt": {
       "repository": "codeberg.org/composable-data-stack/cds-dbt",
-      "digest": "sha256:da9c9b0f98768244aba9d829372df3fcf1242b28f3f8f91f12b37dc5adf4c12a",
+      "digest": "sha256:e08105d27bae0ed6dbf5d2ff5a548ffeb99abfb60e31131b6c018acd03c6c319",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "cds-dlt": {
       "repository": "codeberg.org/composable-data-stack/cds-dlt",
-      "digest": "sha256:dde3a01373c2fa0f4e504dda99cbd446ad0fa48f849d3237b0803ee7a1f3c002",
+      "digest": "sha256:3cc8013dacda4b9dfe83841485e112d81a9ff79c6e0f7646e8bfe6f69c8f6d50",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "cds-restic": {
       "repository": "codeberg.org/composable-data-stack/cds-restic",
-      "digest": "sha256:82014c4f8cb994eaa12d24bd2261a132d082c94e7dd02acf21bcebe9a31ec3c0",
+      "digest": "sha256:9d4c4748f2fac1d0d77780f7b13bff4372f342c0db39e8f66e079bd223de2863",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
@@ -103,7 +103,7 @@
     },
     "cds-postgres": {
       "repository": "codeberg.org/composable-data-stack/cds-postgres",
-      "digest": "sha256:0893424748f607ce4c832d75766e7d62d0fb6b8bd972cfb4a16f07965f8b1c75",
+      "digest": "sha256:0ec51af020b370a55140b9731d8a15f96addf66ad3e93d2c393fbee7c52447bd",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
