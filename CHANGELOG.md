@@ -25,6 +25,8 @@ The format is based on Keep a Changelog.
 
 ### Fixed
 
+- `publish-images-update-fixture` failed on the post-#1379 main push (`python3: command not found`, and the `fj` binary could not load `libssl.so.3`): its `quay.io/skopeo/stable` steps are UBI-based, where the `apk add` fallback silently did nothing. Both steps now install their tools via `microdnf` (`git jq curl python3 bash openssl-libs` in `setup-fj`; `curl jq python3 git openssl-libs` in `update-fixture`, which also runs the `fj` binary and `fj_api`'s curl/jq), so the fixture refresh (and the fixture-dependent daily `image-security-scan`/`trivyignore-audit` crons, which were failing with MANIFEST_UNKNOWN on the stale fixture) work again (issue #1379 follow-up).
+
 - The daemonless `publish-images` pipeline (from #1379) failed at `cosign sign` with `401 Unauthorized: reqPackageAccess` on the signature blob upload (pipeline 326): `skopeo login` wrote its credentials where cosign (go-containerregistry) does not look. Both publish steps now export `DOCKER_CONFIG` to a shared in-workspace path before logging in, so cosign reuses the skopeo credentials; guarded by an assertion in `tests/test_publish_images_workflow.py` (issue #1379, PR !1389 follow-up).
 - `scripts/ci/check_published_images.py` now looks up the `WWW-Authenticate` challenge header case-insensitively: over HTTP/2 registries like codeberg.org send it lowercase, so the anonymous Bearer-token flow never ran and missing codeberg.org digests were misclassified as inconclusive (401) instead of missing — the trivyignore-audit pre-check then fell through to the raw trivy error. Regression test with a lowercase-header stub registry added (issue #1384 follow-up).
 
