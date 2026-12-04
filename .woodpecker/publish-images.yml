@@ -177,7 +177,11 @@ steps:
           # NB: the step shell is busybox ash (/bin/sh) — no <<< here-strings
           # (pipeline 406 died with "syntax error: unexpected redirection")
           sorted="$$(printf '%s\n' "$$tags" | while IFS= read -r t; do
-            created="$$(skopeo inspect --format '{{.Created}}' "docker://$$ref:$$t" 2>/dev/null || echo '')"
+            # strip spaces from the timestamp: a zero Created renders as
+            # "0001-01-01 00:00:00 +0000 UTC" (spaces), which would break the
+            # "created tag" awk split below (pipeline 417 deleted a mangled
+            # "tag" and freed nothing)
+            created="$$(skopeo inspect --format '{{.Created}}' "docker://$$ref:$$t" 2>/dev/null | tr -d ' ' || echo '')"
             printf '%s %s\n' "$${created:-1970-01-01T00:00:00Z}" "$$t"
           done | sort -r | awk '{print $$2}')"
           printf '%s\n' "$$sorted" | while IFS= read -r t; do
