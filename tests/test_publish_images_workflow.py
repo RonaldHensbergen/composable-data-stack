@@ -617,6 +617,10 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         self.assertIn("--input", pipeline)
         self.assertIn('skopeo copy "docker-archive:', pipeline)
         self.assertNotIn("docker-daemon:", pipeline)
+        # skopeo login and cosign must share one auth file (DOCKER_CONFIG):
+        # otherwise cosign signs anonymously and codeberg.org answers
+        # 401 reqPackageAccess on the signature blob upload (pipeline 326)
+        self.assertEqual(pipeline.count("export DOCKER_CONFIG="), 2)
 
 
 if __name__ == "__main__":
