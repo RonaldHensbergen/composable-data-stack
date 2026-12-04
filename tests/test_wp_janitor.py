@@ -83,6 +83,19 @@ case "$1" in
             *) echo "stub: unsupported inspect format $fmt" >&2; exit 1 ;;
         esac
         exit 0 ;;
+    logs)
+        shift
+        lid=""
+        while [ $# -gt 0 ]; do
+            case "$1" in
+                --timestamps|-t) ;;
+                *) lid="$1" ;;
+            esac
+            shift
+        done
+        log_call "logs $lid"
+        cat "$S/containers/$lid.logs" 2>/dev/null || echo "stub logs of $lid"
+        exit 0 ;;
     rm)
         shift
         log_call "rm $*"
@@ -166,6 +179,7 @@ class WpJanitorTest(unittest.TestCase):
         (cdir / f"{cid}.name").write_text(name)
         (cdir / f"{cid}.labels").write_text(labels)
         (cdir / f"{cid}.volumes").write_text(volumes)
+        (cdir / f"{cid}.logs").write_text(f"stub log line for {name}\n")
 
     def _add_volume(self, name, created, labels):
         vdir = self.state / "volumes"
@@ -355,6 +369,91 @@ class WpJanitorTest(unittest.TestCase):
         # docker check happens after arg validation, so a usage error wins
         self.assertEqual(r.returncode, 2)
         self.assertIn("refusing unsafe --link-dir", r.stderr)
+
+    def test_log_dir_archives_logs_before_removing_container(self):
+        log_dir = Path(self.tmp.name) / "janitor-logs"
+        r = self._run("--apply", "--grace", "60", "--log-dir", str(log_dir))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = (self.state / "calls.log").read_text().splitlines()
+        # logs are archived before the container is removed
+        self.assertLess(calls.index("logs c_old_wp"), calls.index("rm c_old_wp"))
+        self.assertLess(calls.index("logs c_old_compose"), calls.index("rm c_old_compose"))
+        archived = sorted(p.name for p in log_dir.glob("*.log"))
+        # exactly the two reaped containers are archived, named <name>-<created>.log
+        self.assertEqual(len(archived), 2)
+        self.assertTrue(any(n.startswith("wp_old-") for n in archived))
+        self.assertTrue(any(n.startswith("cds-objstore-proof-garage-1-") for n in archived))
+        for n in archived:
+            self.assertIn("stub log line", (log_dir / n).read_text())
+        # kept containers are not archived
+        self.assertFalse(list(log_dir.glob("*young*")))
+        self.assertFalse(list(log_dir.glob("*manual*")))
+
+    def test_log_dir_dry_run_archives_nothing(self):
+        log_dir = Path(self.tmp.name) / "janitor-logs"
+        r = self._run("--grace", "60", "--log-dir", str(log_dir))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("[dry-run] would archive logs of /wp_old", r.stdout)
+        self.assertIn("[dry-run] would archive logs of /cds-objstore-proof-garage-1", r.stdout)
+        # dry-run is side-effect free: no log dir created, no docker logs call
+        self.assertFalse(log_dir.exists())
+        calls = self.state / "calls.log"
+        self.assertFalse(calls.exists() and "logs" in calls.read_text())
+
+    def test_no_log_dir_means_no_archiving(self):
+        r = self._run("--apply", "--grace", "60")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        calls = (self.state / "calls.log").read_text()
+        self.assertNotIn("logs", calls)
+
+    def test_log_grace_prunes_old_archives_default_7d(self):
+        log_dir = Path(self.tmp.name) / "janitor-logs"
+        log_dir.mkdir()
+        old_log = log_dir / "wp_ancient-100.log"
+        old_log.write_text("old")
+        fresh_log = log_dir / "wp_recent-200.log"
+        fresh_log.write_text("fresh")
+        other = log_dir / "not-a-log.txt"
+        other.write_text("keep me")
+        old_ep = int((datetime.now(UTC) - timedelta(days=8)).timestamp())
+        fresh_ep = int((datetime.now(UTC) - timedelta(days=1)).timestamp())
+        os.utime(old_log, (old_ep, old_ep))
+        os.utime(fresh_log, (fresh_ep, fresh_ep))
+        r = self._run("--apply", "--grace", "60", "--log-dir", str(log_dir))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse(old_log.exists())       # 8d old > default 7d retention
+        self.assertTrue(fresh_log.exists())      # 1d old < 7d
+        self.assertTrue(other.exists())          # only *.log children are managed
+        self.assertIn("older than 7d", r.stdout)
+
+    def test_log_grace_custom_with_trailing_d(self):
+        log_dir = Path(self.tmp.name) / "janitor-logs"
+        log_dir.mkdir()
+        eight_days = log_dir / "wp_8d-100.log"
+        eight_days.write_text("x")
+        forty_days = log_dir / "wp_40d-100.log"
+        forty_days.write_text("x")
+        for name, days in ((eight_days, 8), (forty_days, 40)):
+            ep = int((datetime.now(UTC) - timedelta(days=days)).timestamp())
+            os.utime(name, (ep, ep))
+        r = self._run("--apply", "--grace", "60", "--log-dir", str(log_dir),
+                      "--log-grace", "30d")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(eight_days.exists())     # 8d < 30d retention
+        self.assertFalse(forty_days.exists())    # 40d > 30d
+        self.assertIn("older than 30d", r.stdout)
+
+    def test_log_grace_rejects_non_numeric(self):
+        for bad in ("abc", "7x", "d"):
+            r = self._run("--log-dir", str(Path(self.tmp.name) / "x"), "--log-grace", bad)
+            self.assertEqual(r.returncode, 2, f"--log-grace {bad!r} should be a usage error")
+            self.assertIn("--log-grace must be a number of days", r.stderr)
+
+    def test_log_dir_root_refused(self):
+        r = self._run("--log-dir", "/", docker="/nonexistent/docker")
+        # arg validation happens before the docker check, so usage error wins
+        self.assertEqual(r.returncode, 2)
+        self.assertIn("refusing unsafe --log-dir", r.stderr)
 
     def test_link_dir_symlink_is_resolved(self):
         # a symlinked --link-dir must be resolved before reaping, so rm -rf
