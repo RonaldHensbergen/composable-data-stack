@@ -19,7 +19,9 @@
 # the pinned release tag with the current Go toolchain and the fixed module
 # versions below does. The versions are the fixed versions from the Trivy
 # advisories (x/net v0.62.0 requires x/crypto >= v0.58.0 and x/text
-# >= v0.43.0); Renovate tracks them via the regex manager in renovate.json.
+# >= v0.43.0; x/crypto v0.59.0 in turn requires x/text >= v0.44.0, so the
+# x/text pin must never lag the x/crypto pin); Renovate tracks them via the
+# regex manager in renovate.json.
 
 FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS restic-build
 ARG RESTIC_VERSION=0.19.1
@@ -38,7 +40,7 @@ RUN wget -qO /tmp/restic.tar.gz "https://codeload.github.com/restic/restic/tar.g
                github.com/klauspost/compress@v1.20.2 \
                golang.org/x/crypto@v0.59.0 \
                golang.org/x/net@v0.62.0 \
-               golang.org/x/text@v0.43.0 \
+               golang.org/x/text@v0.44.0 \
                google.golang.org/grpc@v1.83.2 \
     && go mod tidy \
     && CGO_ENABLED=0 go build -trimpath -o /restic ./cmd/restic
