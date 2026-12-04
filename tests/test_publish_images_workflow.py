@@ -656,6 +656,10 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         # prune block dies with "syntax error: unexpected redirection"
         # (pipeline 406)
         self.assertNotIn("<<<", pipeline.replace("no <<< here-strings", ""))
+        # the Created timestamp must be space-stripped before sorting, or a
+        # zero Created ("0001-01-01 00:00:00 +0000 UTC") breaks the awk split
+        # and the prune deletes a mangled tag (pipeline 417)
+        self.assertIn("tr -d ' '", pipeline)
 
 
 class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
