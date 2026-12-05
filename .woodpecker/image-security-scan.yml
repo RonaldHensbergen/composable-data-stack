@@ -63,7 +63,7 @@ steps:
   # tar into the workspace; the scan step below consumes it with trivy
   # `--input`. Cron legs scan published digests and skip this step.
   - name: build
-    image: gcr.io/kaniko-project/executor:v1.24.0-debug
+    image: ghcr.io/osscontainertools/kaniko:v1.24.1-debug
     when:
       event: [push, manual]
     commands:

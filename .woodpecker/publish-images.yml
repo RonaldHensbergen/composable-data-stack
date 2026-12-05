@@ -67,7 +67,7 @@ steps:
   # workspace (shared with the next steps) and does not push yet, so the
   # trivy gate below still runs BEFORE anything is published.
   - name: build
-    image: gcr.io/kaniko-project/executor:v1.24.0-debug
+    image: ghcr.io/osscontainertools/kaniko:v1.24.1-debug
     environment:
       # Step-level environment (not a root `variables:` list): Woodpecker only
       # injects step `environment` entries into the step's runtime env, so the

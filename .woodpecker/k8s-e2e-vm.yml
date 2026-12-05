@@ -63,7 +63,7 @@ steps:
   # Daemonless build of the local k8s images into docker-archive tars; the
   # vm-e2e step imports them into the VM node via `k3s ctr images import`.
   - name: build-images
-    image: gcr.io/kaniko-project/executor:v1.24.0-debug
+    image: ghcr.io/osscontainertools/kaniko:v1.24.1-debug
     commands:
       # per-image timeout 1800s is applied inside build_kaniko (#1376)
       - CDS_BUILDER=kaniko scripts/k8s/build-images.sh
