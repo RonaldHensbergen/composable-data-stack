@@ -13,7 +13,7 @@ when:
 
 steps:
   - name: build-images
-    image: gcr.io/kaniko-project/executor:v1.24.0-debug
+    image: ghcr.io/osscontainertools/kaniko:v1.24.1-debug
     commands:
       # kaniko resolves -f/context relative to the step workspace, so
       # relative paths are already per-workflow correct even when several
