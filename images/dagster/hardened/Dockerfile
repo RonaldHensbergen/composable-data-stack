@@ -32,6 +32,13 @@ ENV DAGSTER_HOME=/opt/dagster/dagster_home \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
+# Pull in Alpine security fixes for the base image's OS packages, mirroring
+# images/restic/Dockerfile: the pinned upstream digest can lag behind the
+# fixed packages, and the Trivy scan fails on fixable HIGH/CRITICAL OS
+# findings (busybox/ssl_client CVE-2026-140044, libcrypto3/libssl3
+# CVE-2026-107494 and CVE-2026-124709 — issue #1408).
+RUN apk upgrade --no-cache
+
 # python:3.14-alpine already reserves gid 999 for a built-in, memberless
 # "ping" group (from busybox/alpine-baselayout), so a plain
 # `addgroup -g 999 dagster` fails here. Because this RUN used `&&`
