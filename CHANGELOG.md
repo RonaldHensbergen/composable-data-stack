@@ -6,6 +6,8 @@ The format is based on Keep a Changelog.
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-07
+
 ### Added
 
 - No Woodpecker pipeline mounts the host docker socket anymore (`volumes:` needs the server-side Trusted → Volumes flag, which repo admins cannot set on ci.codeberg.org): all image builds are daemonless kaniko (`gcr.io/kaniko-project/executor:v1.24.0-debug` + new `scripts/ci/kaniko-build.sh`, which writes the registry auth to `/kaniko/.docker/config.json` in-container — no volume mount). `publish-images.yml` and the push legs of `image-security-scan.yml` build with `kaniko --no-push --tar-path`, run the trivy gate on the docker-archive tar via `--input` before publishing, then publish with `skopeo copy docker-archive:`/`docker://` (no daemon) and sign with cosign as before; both pipelines now run on the shared agents (no `docker=true` label). `docker-smoke-test.yml` is a build-level kaniko smoke and `package-smoke.yml` a wheel-only smoke. The runtime proofs that need a real daemon (compose smoke, k8s e2e) moved to `.woodpecker/k8s-e2e-vm.yml`, which runs qemu-system directly in the step container (KVM when available, TCG fallback — `scripts/ci/nested-vm.sh` gained `accel`/`node-ssh`/`--docker`/`--require-kvm`), runs `make k3d-e2e` with `CDS_VM_CLUSTER=1` against the VM k3s cluster (images built by kaniko, imported via `k3s ctr images import` over ssh), and runs the compose smoke inside the VM's dockerd via `scripts/ci/vm-compose-smoke.sh`; the old `k8s-e2e.yml` and `mvp-proof-runtime.yml` were folded in and removed. Guarded by `tests/test_woodpecker_no_volumes.py` (no `volumes:`/socket in any `.woodpecker/*.yml`) and updated workflow tests (issue #1379, PR !1389).
