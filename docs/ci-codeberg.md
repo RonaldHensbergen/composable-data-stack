@@ -258,8 +258,18 @@ so the pipeline works on any agent. This is strictly opt-in:
    the existing `codeberg_token` secret, image pinned to the same renovate
    version as the `lint-node` self-pin) (issue #1380). Delete
    `.github/dependabot.yml` once Renovate has produced its first update PRs.
-9. **Branch protection / required checks** must be reconfigured on Codeberg to
-   the Woodpecker check names (ci.codeberg.org reports commit statuses).
+9. **Branch protection / required checks** are configured on Codeberg (rule
+   `main` on branch `main`, set via the Forgejo REST API): direct pushes are
+   disabled (PR-only), merges require the Woodpecker checks
+   `ci/woodpecker/pr/ci` and `ci/woodpecker/pr/ci-runtime` (ci.codeberg.org
+   reports commit statuses) plus one approving review, block on rejected
+   reviews and on outdated branches, and dismiss stale approvals. Only the
+   always-on PR pipelines are required contexts — path-filtered pipelines
+   (e.g. `image-security-scan`) never report a status on PRs that do not
+   touch their paths, so requiring them would block unrelated PRs. Admins
+   keep the merge override for the maintainer's own PRs (see
+   `docs/maintainer-merge-policy.md`); the `auto-merge-sweep` cron therefore
+   leaves PRs without an approving review open for the normal path.
 10. The two AI-audit workflows are paused (see `.forgejo/paused-workflows/`).
 11. Woodpecker 3 runs step commands with the image's `/bin/sh` (dash on the
     Debian-based images), not bash: step scripts are POSIX-sh only (no `<<<`
