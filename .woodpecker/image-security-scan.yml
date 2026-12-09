@@ -63,7 +63,9 @@ steps:
   # tar into the workspace; the scan step below consumes it with trivy
   # `--input`. Cron legs scan published digests and skip this step.
   - name: build
-    image: gcr.io/kaniko-project/executor:v1.24.0-debug
+    # v1.24.0-debug pinned by digest (mutable tag caused a mixed rootfs on the
+    # shared agents, #1425)
+    image: gcr.io/kaniko-project/executor@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd
     when:
       event: [push, manual]
     commands:

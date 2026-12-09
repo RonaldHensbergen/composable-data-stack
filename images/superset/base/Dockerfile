@@ -9,6 +9,14 @@ RUN /usr/local/bin/python -m pip install --no-cache-dir --upgrade \
     && /usr/local/bin/uv --version \
     && /usr/local/bin/uvx --version
 
+# Guard against a mixed rootfs before upgrading: when the build executor
+# unpacks this bookworm base over a mismatched image, trixie-built libs land
+# on disk and apt-get's triggers die with "GLIBC_2.38 not found" (#1425).
+# Fail at this named step instead, with the glibc/libc versions in the log.
+RUN ldd --version | head -n1 \
+    && dpkg-query -W -f='${Package} ${Version}\n' libc6 libacl1 libstdc++6 libudev1 libsystemd0 libcap2 \
+    && sed --version | head -n1
+
 # Build-time OS upgrade against the base image's bookworm + bookworm-security
 # sources: this is what pulls Debian security fixes that were published after
 # the pinned apache/superset digest was built (e.g. libzstd1

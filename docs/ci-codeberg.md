@@ -292,8 +292,11 @@ so the pipeline works on any agent. This is strictly opt-in:
     (`volumes:` at pipeline root is a schema warning that is silently
     stripped, and step-level `volumes:` needs the server-granted Volumes
     trust, which repo admins cannot set on ci.codeberg.org). All builds are
-    daemonless kaniko (`gcr.io/kaniko-project/executor` debug image +
-    `scripts/ci/kaniko-build.sh`; buildah/rootless podman need
+    daemonless kaniko (`gcr.io/kaniko-project/executor` debug image pinned by
+    digest — `v1.24.0-debug` = `sha256:2562c4fe...`, since the mutable tag let
+    shared agents run a mismatched executor whose libs leaked into the
+    unpacked base image, #1425 — plus `scripts/ci/kaniko-build.sh`;
+    buildah/rootless podman need
     `unshare(CLONE_NEWUSER)`, which the unprivileged step containers don't
     have — pipeline 221). `publish-images`/`image-security-scan` build with
     `kaniko --no-push --tar-path`, gate/scan the docker-archive tar with

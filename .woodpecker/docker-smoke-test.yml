@@ -13,7 +13,10 @@ when:
 
 steps:
   - name: build-images
-    image: gcr.io/kaniko-project/executor:v1.24.0-debug
+    # v1.24.0-debug pinned by digest: the mutable tag let shared agents run a
+    # mismatched executor image, which mixed trixie-built libs into the
+    # unpacked bookworm base and broke apt-get upgrade (#1425)
+    image: gcr.io/kaniko-project/executor@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd
     commands:
       # kaniko resolves -f/context relative to the step workspace, so
       # relative paths are already per-workflow correct even when several

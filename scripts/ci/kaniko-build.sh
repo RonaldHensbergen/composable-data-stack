@@ -1,8 +1,10 @@
 #!/bin/sh
 # kaniko-build.sh — run the kaniko executor daemonless from a Woodpecker
-# step. Use with step image `gcr.io/kaniko-project/executor:<ver>-debug`
-# (the debug image has a shell, so step commands can invoke this wrapper,
-# which execs /kaniko/executor).
+# step. Use with a digest-pinned step image
+# `gcr.io/kaniko-project/executor@sha256:...` (v1.24.0-debug index; the
+# mutable tag let shared agents run a mismatched executor whose own libs
+# leaked into the unpacked base image, #1425). The debug image has a shell,
+# so step commands can invoke this wrapper, which execs /kaniko/executor.
 #
 # Registry auth needs no volume mount: when KANIKO_DOCKER_CONFIG_JSON is set,
 # it is written to /kaniko/.docker/config.json (the executor's default
