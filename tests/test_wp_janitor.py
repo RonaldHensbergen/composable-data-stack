@@ -1,9 +1,11 @@
 """Tests for scripts/ci/wp-janitor.sh (host janitor for self-hosted Woodpecker
 docker=true agents). The docker CLI is stubbed so the tests are deterministic
-and never touch a real daemon."""
+and never touch a real daemon. Linux only: the script relies on GNU
+coreutils (`date -d`, `stat -c %Y`) that BSD/macOS and Windows lack."""
 
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta
@@ -155,6 +157,12 @@ def ts(minutes_ago: float) -> str:
     return dt.strftime("%Y-%m-%dT%H:%M:%S.000000000+00:00")
 
 
+@unittest.skipUnless(
+    sys.platform.startswith("linux"),
+    "wp-janitor.sh is a Linux agent-host janitor (POSIX sh + GNU date/stat; "
+    "symlink mtimes via os.utime follow_symlinks=False) — covered by the "
+    "linux CI leg (issue #1410)",
+)
 class WpJanitorTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
