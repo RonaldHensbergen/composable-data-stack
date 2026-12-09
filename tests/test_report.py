@@ -128,12 +128,11 @@ class ImageEvidenceTest(unittest.TestCase):
         return yaml.safe_dump({"services": images}, sort_keys=False)
 
     def test_available_evidence_for_fixture_match(self) -> None:
-        digest = (
-            "sha256:eec0d481c1ac07099c2957b07598532746e261cbdeac29cdf651432dae9a96c8"
-        )
+        fixture = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
+        digest = fixture["images"]["dockerhub-dagster"]["digest"]
         compose = self._compose(
             {
-                "dagster": {"image": f"codeberg.org/composable-data-stack/cds-dagster@{digest}"},
+                "dagster": {"image": f"docker.io/ronaldsoeverein/dagster@{digest}"},
             }
         )
         entries, diagnostics = _build_image_evidence(compose, _FIXTURE_PATH)

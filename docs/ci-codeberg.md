@@ -304,7 +304,7 @@ so the pipeline works on any agent. This is strictly opt-in:
     prunes old `sha-*` tags (`skopeo list-tags` + `skopeo delete`, keeping the
     newest 1 per family plus the tag about to be pushed, never `*-latest`) so
     the org's finite package quota on codeberg.org does not fill up — pushes
-    otherwise fail with `413 enforcePackagesQuota` (pipelines 399/412/414/417/420, issue #1414). Because the org quota stays exhausted even after pruning, the codeberg.org publish is disabled by default (`PUBLISH_CODEBERG: "false"` in `gate-publish-codeberg`); `publish-dockerhub` pushes the gated tar straight to Docker Hub, the registry of record.
+    otherwise fail with `413 enforcePackagesQuota` (pipelines 399/412/414/417/420, issue #1414). Because the org quota stays exhausted even after pruning, the codeberg.org publish is disabled by default (`PUBLISH_CODEBERG: "false"` in `gate-publish-codeberg`); `publish-dockerhub` pushes the gated tar straight to Docker Hub, the registry of record, and `tests/fixtures/signed-images.json` tracks the Docker Hub entries only.
     The runtime proofs that genuinely
     need a daemon (compose smoke, k8s e2e) run inside qemu VMs started
     directly in the `k8s-e2e-vm.yml` step container (TCG fallback when no

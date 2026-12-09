@@ -290,11 +290,11 @@ class FixtureVerificationTest(unittest.TestCase):
 
     def test_matching_fixture_entry_verifies_offline(self) -> None:
         bundled = json.loads(_FIXTURE_PATH.read_text(encoding="utf-8"))
-        digest = bundled["images"]["cds-dagster"]["digest"]
+        digest = bundled["images"]["dockerhub-dagster"]["digest"]
         compose = yaml.safe_dump(
             {
                 "services": {
-                    "app": {"image": f"codeberg.org/composable-data-stack/cds-dagster@{digest}"}
+                    "app": {"image": f"docker.io/ronaldsoeverein/dagster@{digest}"}
                 }
             }
         )
@@ -310,7 +310,7 @@ class FixtureVerificationTest(unittest.TestCase):
             {
                 "services": {
                     "app": {
-                        "image": f"codeberg.org/composable-data-stack/cds-dagster@{_DIGEST_B}"
+                        "image": f"docker.io/ronaldsoeverein/dagster@{_DIGEST_B}"
                     }
                 }
             }
@@ -532,8 +532,8 @@ class SignedImagesFixtureTest(unittest.TestCase):
             fixture.get("refreshRequired", True),
             "fixture must be refreshed from the latest publish-images run",
         )
-        self.assertIn("cds-dagster", fixture["images"])
-        self.assertIn("cds-superset", fixture["images"])
+        self.assertIn("dockerhub-dagster", fixture["images"])
+        self.assertIn("dockerhub-superset", fixture["images"])
 
     def test_validate_fixture_rejects_bad_entries(self) -> None:
         errors = validate_fixture({"schemaVersion": 2, "images": {}})

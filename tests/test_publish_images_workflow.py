@@ -326,7 +326,7 @@ class PublishImagesWorkflowTest(unittest.TestCase):
             if not entry.is_dir():
                 continue
             if (entry / "Dockerfile").is_file():
-                published.append(f"cds-{entry.name}")
+                published.append(f"dockerhub-{entry.name}")
                 continue
             for variant_dir in entry.iterdir():
                 if (
@@ -335,8 +335,15 @@ class PublishImagesWorkflowTest(unittest.TestCase):
                 ):
                     continue
                 suffix = "" if variant_dir.name == "base" else f"-{variant_dir.name}"
-                published.append(f"cds-{entry.name}{suffix}")
+                published.append(f"dockerhub-{entry.name}{suffix}")
         self.assertTrue(published, "expected at least one published runtime image")
+        for entry in fixture_images.values():
+            self.assertNotIn(
+                "codeberg.org",
+                entry["repository"],
+                "codeberg.org publish is disabled (quota, #1414); the fixture "
+                "tracks Docker Hub, the registry of record",
+            )
         for image in published:
             self.assertIn(
                 image,

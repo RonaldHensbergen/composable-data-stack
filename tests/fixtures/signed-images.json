@@ -6,7 +6,6 @@
   "source": "https://codeberg.org/composable-data-stack/composable-data-stack/blob/branch/main/.woodpecker/publish-images.yml",
   "trustRoot": {
     "registries": [
-      "codeberg.org",
       "docker.io",
       "registry-1.docker.io"
     ],
@@ -15,49 +14,6 @@
     "keyless": true
   },
   "images": {
-    "cds-dagster": {
-      "repository": "codeberg.org/composable-data-stack/cds-dagster",
-      "digest": "sha256:7f0e45cf40c72b5549226937d0e60318df1f6abad1d8fc630d67672c12f31a08",
-      "signed": true,
-      "provenanceAttested": true,
-      "sbomAttested": true
-    },
-    "cds-dagster-hardened": {
-      "repository": "codeberg.org/composable-data-stack/cds-dagster",
-      "tagPrefix": "hardened-",
-      "digest": "sha256:ba9be93bdb2e0356ab8d8559c38922c355f96893ed6e6b472f7d8ba9a9268af5",
-      "signed": true,
-      "provenanceAttested": true,
-      "sbomAttested": true
-    },
-    "cds-superset": {
-      "repository": "codeberg.org/composable-data-stack/cds-superset",
-      "digest": "sha256:4cda57b6dfc6843a12c52fb2a303658367749baf1aa63c82899b5d732d878de6",
-      "signed": true,
-      "provenanceAttested": true,
-      "sbomAttested": true
-    },
-    "cds-dbt": {
-      "repository": "codeberg.org/composable-data-stack/cds-dbt",
-      "digest": "sha256:e08105d27bae0ed6dbf5d2ff5a548ffeb99abfb60e31131b6c018acd03c6c319",
-      "signed": true,
-      "provenanceAttested": true,
-      "sbomAttested": true
-    },
-    "cds-dlt": {
-      "repository": "codeberg.org/composable-data-stack/cds-dlt",
-      "digest": "sha256:3cc8013dacda4b9dfe83841485e112d81a9ff79c6e0f7646e8bfe6f69c8f6d50",
-      "signed": true,
-      "provenanceAttested": true,
-      "sbomAttested": true
-    },
-    "cds-restic": {
-      "repository": "codeberg.org/composable-data-stack/cds-restic",
-      "digest": "sha256:9d4c4748f2fac1d0d77780f7b13bff4372f342c0db39e8f66e079bd223de2863",
-      "signed": true,
-      "provenanceAttested": true,
-      "sbomAttested": true
-    },
     "dockerhub-dagster": {
       "repository": "docker.io/ronaldsoeverein/dagster",
       "digest": "sha256:007fb9b2d40f33f210ee0e8a347b38d54e40ef0e6b48187d42aed6349bcf639e",
@@ -97,13 +53,6 @@
     "dockerhub-restic": {
       "repository": "docker.io/ronaldsoeverein/restic",
       "digest": "sha256:33be49839ca4d999a1798cefe29cf9a9cecd68c908dcd79c0de5165e67802316",
-      "signed": true,
-      "provenanceAttested": true,
-      "sbomAttested": true
-    },
-    "cds-postgres": {
-      "repository": "codeberg.org/composable-data-stack/cds-postgres",
-      "digest": "sha256:0ec51af020b370a55140b9731d8a15f96addf66ad3e93d2c393fbee7c52447bd",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
