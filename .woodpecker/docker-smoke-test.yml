@@ -5,35 +5,65 @@
 # trust flag, no self-hosted agent needed. The runtime compose smoke (which
 # needs a real Docker daemon) moved to .woodpecker/k8s-e2e-vm.yml, where the
 # compose stack runs inside a qemu VM (see docs/ci-codeberg.md).
+#
+# One matrix leg per Dockerfile, so each build gets a fresh step container:
+# kaniko unpacks the base image over the step container's own rootfs and does
+# not reset it between builds, so looping several Dockerfiles in a single step
+# leaked files from an earlier base image into a later one — the trixie-built
+# libacl.so.1 from python:3.14-slim (dbt/dlt) survived in /lib and broke the
+# bookworm superset base's `apt-get upgrade` with "GLIBC_2.38 not found"
+# (pipelines #462, #467, #474; follow-up to #1425, where pinning the executor
+# image did not help because the executor itself ships no libacl).
 
 when:
   - event: push
     branch: ${CI_REPO_DEFAULT_BRANCH}
   - event: manual
 
+# Same per-image matrix as image-security-scan.yml.
+matrix:
+  include:
+    - IMAGE_NAME: dagster
+      IMAGE_VARIANT: base
+      IMAGE_DOCKERFILE: images/dagster/base/Dockerfile
+    - IMAGE_NAME: dagster
+      IMAGE_VARIANT: hardened
+      IMAGE_DOCKERFILE: images/dagster/hardened/Dockerfile
+    - IMAGE_NAME: superset
+      IMAGE_VARIANT: base
+      IMAGE_DOCKERFILE: images/superset/base/Dockerfile
+    - IMAGE_NAME: dbt
+      IMAGE_VARIANT: ""
+      IMAGE_DOCKERFILE: images/dbt/Dockerfile
+    - IMAGE_NAME: dlt
+      IMAGE_VARIANT: ""
+      IMAGE_DOCKERFILE: images/dlt/Dockerfile
+    - IMAGE_NAME: postgres
+      IMAGE_VARIANT: ""
+      IMAGE_DOCKERFILE: images/postgres/Dockerfile
+    - IMAGE_NAME: restic
+      IMAGE_VARIANT: ""
+      IMAGE_DOCKERFILE: images/restic/Dockerfile
+
 steps:
   - name: build-images
-    # v1.24.0-debug pinned by digest: the mutable tag let shared agents run a
-    # mismatched executor image, which mixed trixie-built libs into the
-    # unpacked bookworm base and broke apt-get upgrade (#1425)
+    # v1.24.0-debug pinned by digest (mutable tag caused a mixed rootfs on the
+    # shared agents, #1425)
     image: gcr.io/kaniko-project/executor@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd
     commands:
-      # kaniko resolves -f/context relative to the step workspace, so
-      # relative paths are already per-workflow correct even when several
-      # workflows run in parallel
       - |
         set -eu
-        for dockerfile in $$(find . -name "Dockerfile*" -type f); do
-          dir=$$(dirname "$$dockerfile")
-          echo "Building $$dockerfile in directory $$dir..."
-          context="$$dir"
-          case "$$dockerfile" in
-            ./images/dagster/*|./images/superset/*|./images/dbt/*|./images/dlt/*|./images/postgres/*|./images/restic/*) context="." ;;
-          esac
-          # timeout (1800s) so a hung build fails cleanly instead of being
-          # killed by the agent (#1376)
-          timeout 1800s scripts/ci/kaniko-build.sh \
-            --dockerfile "$$dockerfile" --context "$$context" \
-            --destination "cds/smoke:$$(echo "$$dockerfile" | tr '/.' '__')" \
-            --no-push || exit 1
-        done
+        file_key="${IMAGE_NAME}"
+        [ -n "${IMAGE_VARIANT}" ] && file_key="${IMAGE_NAME}-${IMAGE_VARIANT}"
+        dockerfile="${IMAGE_DOCKERFILE}"
+        echo "Building $dockerfile ..."
+        context="$$(dirname "$$dockerfile")"
+        case "$$dockerfile" in
+          images/dagster/*|images/superset/*|images/dbt/*|images/dlt/*|images/postgres/*|images/restic/*) context="." ;;
+        esac
+        # timeout (1800s) so a hung build fails cleanly instead of being
+        # killed by the agent (#1376)
+        timeout 1800s scripts/ci/kaniko-build.sh \
+          --dockerfile "$$dockerfile" --context "$$context" \
+          --destination "cds/smoke:$${file_key}" \
+          --no-push

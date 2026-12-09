@@ -139,7 +139,13 @@ steps:
         git add tests/fixtures/signed-images.json
         git commit -m "chore(images): refresh signed-images fixture"
         git remote set-url origin "https://oauth2:$${FORGEJO_TOKEN}@codeberg.org/$${FORGEJO_REPOSITORY}.git"
-        git push origin "HEAD:$${branch}" --force-with-lease
+        # --force-with-lease with no expected value leases against the
+        # remote-tracking ref, which a fresh CI clone does not have for this
+        # branch — the push then dies with "stale info" when the branch
+        # already exists remotely (pipeline 474). Lease against the actual
+        # remote sha from ls-remote instead (empty = branch must not exist).
+        expected="$$(git ls-remote origin "refs/heads/$$branch" | cut -f1)"
+        git push origin "HEAD:$${branch}" --force-with-lease="$${branch}:$${expected}"
         existing="$$(fj_get "repos/$$FORGEJO_REPOSITORY/pulls?state=open&limit=100" \
           | jq -r --arg b "$$branch" \
             '[.[] | select(.head.ref == $$b) | .number] | first // empty')"
