@@ -62,6 +62,9 @@ jobs:
     permissions:
       contents: read
       issues: write
+      # Required to upload SARIF results to the GitHub Security tab
+      # (github/codeql-action/upload-sarif).
+      security-events: write
     strategy:
       fail-fast: false
       matrix:
@@ -267,6 +270,41 @@ jobs:
         with:
           name: sbom-${{ matrix.image.name }}${{ matrix.image.variant != '' && format('-{0}', matrix.image.variant) || '' }}
           path: sbom-${{ matrix.image.name }}${{ matrix.image.variant != '' && format('-{0}', matrix.image.variant) || '' }}.cdx.json
+
+      - name: Generate SARIF report for the Security tab
+        # Runs on every trigger (PR, schedule, manual) so findings surface in
+        # the repo's Security → Code scanning alerts view, not only in the
+        # scheduled-run issue. No exit-code: findings are reported, the gate
+        # step below decides pass/fail.
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: v0.75.0
+          trivyignores: .trivyignore
+          image-ref: ${{ steps.ref.outputs.image-ref }}
+          format: sarif
+          output: "scan-${{ matrix.image.name }}${{ matrix.image.variant != '' && format('-{0}', matrix.image.variant) || '' }}.sarif"
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: "true"
+
+      - name: Upload SARIF to the GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: "scan-${{ matrix.image.name }}${{ matrix.image.variant != '' && format('-{0}', matrix.image.variant) || '' }}.sarif"
+          category: "trivy-${{ matrix.image.name }}${{ matrix.image.variant != '' && format('-{0}', matrix.image.variant) || '' }}"
+
+      - name: Upload scan report artifact
+        # Retain the raw table report alongside the SBOM so historical
+        # per-run scan output is available for trend analysis (e.g. how long
+        # a CVE has been present, severity changes between runs).
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: scan-report-${{ matrix.image.name }}${{ matrix.image.variant != '' && format('-{0}', matrix.image.variant) || '' }}
+          path: scan-${{ matrix.image.name }}${{ matrix.image.variant != '' && format('-{0}', matrix.image.variant) || '' }}.txt
+          retention-days: 90
 
       - name: Fail the job if vulnerabilities were found
         if: steps.scan.outcome == 'failure'

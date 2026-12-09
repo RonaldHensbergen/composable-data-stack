@@ -303,6 +303,93 @@ class ImageSecurityScanWorkflowTest(unittest.TestCase):
         self.assertGreater(close_index, filing_index)
         self.assertGreater(gate_index, close_index)
 
+    def test_scan_job_has_security_events_write_permission(self) -> None:
+        # Required for github/codeql-action/upload-sarif to push results to
+        # the Security tab.
+        self.assertEqual(
+            self.jobs["scan"]["permissions"].get("security-events"), "write"
+        )
+
+    def test_sarif_report_is_generated_for_all_triggers(self) -> None:
+        sarif_step = self._find_step(
+            lambda s: (
+                "trivy-action" in str(s.get("uses", ""))
+                and s.get("with", {}).get("format") == "sarif"
+            ),
+            "the SARIF generation step",
+        )
+        self.assertEqual(sarif_step["with"]["severity"], "HIGH,CRITICAL")
+        self.assertEqual(sarif_step["with"]["scanners"], "vuln")
+        self.assertTrue(str(sarif_step["with"]["output"]).endswith(".sarif"))
+        # No exit-code: the SARIF report is informational; the gate step
+        # decides pass/fail.
+        self.assertNotIn("exit-code", sarif_step["with"])
+        # Must run on every trigger (PR, schedule, manual), not just the
+        # scheduled run.
+        self.assertEqual(sarif_step.get("if"), "always()")
+
+    def test_sarif_is_uploaded_to_github_security_tab(self) -> None:
+        upload_step = self._find_step(
+            lambda s: "codeql-action/upload-sarif" in str(s.get("uses", "")),
+            "the SARIF upload step",
+        )
+        self.assertRegex(
+            upload_step["uses"],
+            r"^github/codeql-action/upload-sarif@[0-9a-f]{40}$",
+        )
+        sarif_file = upload_step["with"]["sarif_file"]
+        self.assertTrue(str(sarif_file).endswith(".sarif"))
+        self.assertIn("category", upload_step["with"])
+        self.assertEqual(upload_step.get("if"), "always()")
+
+    def test_scan_report_txt_is_uploaded_as_artifact(self) -> None:
+        # The raw table report must be retained as a workflow artifact for
+        # trend analysis, matching the existing SBOM artifact pattern.
+        upload_steps = [
+            s
+            for s in self._scan_steps()
+            if "upload-artifact" in str(s.get("uses", ""))
+        ]
+        scan_report_step = next(
+            (s for s in upload_steps if str(s.get("with", {}).get("path", "")).endswith(".txt")),
+            None,
+        )
+        self.assertIsNotNone(scan_report_step, "expected a scan-report .txt artifact upload step")
+        self.assertIn("scan-", str(scan_report_step["with"]["name"]))
+        self.assertIn("retention-days", scan_report_step["with"])
+        self.assertEqual(scan_report_step.get("if"), "always()")
+
+    def test_gate_step_stays_last_after_sarif_and_report_steps(self) -> None:
+        # The fail-the-job gate must remain the last step so later steps'
+        # implicit success() checks are not short-circuited by it.
+        steps = self._scan_steps()
+        gate_index = steps.index(
+            self._find_step(
+                lambda s: (
+                    "steps.scan.outcome" in str(s.get("if", ""))
+                    and "failure" in str(s.get("if", ""))
+                    and "exit 1" in str(s.get("run", ""))
+                ),
+                "the scan-outcome gate step",
+            )
+        )
+        sarif_upload_index = steps.index(
+            self._find_step(
+                lambda s: "codeql-action/upload-sarif" in str(s.get("uses", "")),
+                "the SARIF upload step",
+            )
+        )
+        report_upload_index = steps.index(
+            self._find_step(
+                lambda s: (
+                    "upload-artifact" in str(s.get("uses", ""))
+                    and str(s.get("with", {}).get("path", "")).endswith(".txt")
+                ),
+                "the scan-report artifact upload step",
+            )
+        )
+        self.assertGreater(gate_index, sarif_upload_index)
+        self.assertGreater(gate_index, report_upload_index)
 
     def test_woodpecker_pipeline_is_daemonless_and_time_capped(self) -> None:
         # Since #1379 the Woodpecker pipeline must not mount the host docker
