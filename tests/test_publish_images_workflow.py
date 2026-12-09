@@ -770,6 +770,38 @@ class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
             max(checks), heredoc_idx, "tool check must run before the heredoc"
         )
 
+    def test_update_fixture_skips_codeberg_entries_when_publish_disabled(
+        self,
+    ) -> None:
+        # Issue #1428: with the codeberg.org publish disabled
+        # (PUBLISH_CODEBERG=false in publish-images.yml) no new tags land
+        # there, so a skopeo inspect of a codeberg.org fixture entry fails
+        # with "manifest unknown" and kills the pipeline. The step must skip
+        # codeberg.org entries with a clear message instead.
+        self.assertEqual(self.step["environment"].get("PUBLISH_CODEBERG"), "false")
+        heredoc = next(c for c in self.commands if "python3 - <<'PY'" in c)
+        self.assertIn(
+            'os.environ.get("PUBLISH_CODEBERG", "false") == "true"', heredoc
+        )
+        self.assertIn('repo.startswith("codeberg.org/")', heredoc)
+        skip_idx = heredoc.index('repo.startswith("codeberg.org/")')
+        inspect_idx = heredoc.index("skopeo", skip_idx)
+        self.assertLess(
+            skip_idx,
+            inspect_idx,
+            "codeberg.org entries must be skipped before the skopeo inspect",
+        )
+        self.assertIn("skipping", heredoc)
+        # the codeberg.org skopeo login must be conditional on PUBLISH_CODEBERG
+        # too — a login is harmless, but an inspect against a registry that
+        # receives no new tags is what fails
+        login_block = next(
+            c
+            for c in self.commands
+            if "skopeo login" in c and "codeberg.org" in c
+        )
+        self.assertIn('if [ "$${PUBLISH_CODEBERG:-false}" = "true" ]; then', login_block)
+
 
 if __name__ == "__main__":
     unittest.main()

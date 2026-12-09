@@ -38,6 +38,10 @@ steps:
         from_secret: dockerhub_username
       DOCKERHUB_TOKEN:
         from_secret: dockerhub_token
+      # mirrors gate-publish-codeberg in publish-images.yml: the codeberg.org
+      # publish is disabled (org package quota exhausted), Docker Hub is the
+      # registry of record — keep in sync when that gate flips
+      PUBLISH_CODEBERG: "false"
       FORGEJO_API_URL: https://codeberg.org/api/v1
       FORGEJO_REPOSITORY: ${CI_REPO_OWNER}/${CI_REPO_NAME}
     commands:
@@ -57,8 +61,13 @@ steps:
       - microdnf install -y curl jq python3 git openssl-libs >/dev/null
       - |
         set -euo pipefail
-        # registry logins for skopeo
-        echo "$$REGISTRY_TOKEN" | skopeo login -u "RonaldHensbergen" --password-stdin codeberg.org
+        # registry logins for skopeo; codeberg.org only when its publish is
+        # enabled (PUBLISH_CODEBERG in publish-images.yml) — with the publish
+        # disabled no new tags land there, so digest lookups would fail with
+        # "manifest unknown" (issue #1428)
+        if [ "$${PUBLISH_CODEBERG:-false}" = "true" ]; then
+          echo "$$REGISTRY_TOKEN" | skopeo login -u "RonaldHensbergen" --password-stdin codeberg.org
+        fi
         echo "$$DOCKERHUB_TOKEN" | skopeo login -u "$$DOCKERHUB_USERNAME" --password-stdin docker.io
 
         python3 - <<'PY'
@@ -76,9 +85,18 @@ steps:
         changed = {}
         tags = {}
         sha12 = os.environ["CI_COMMIT_SHA"][:12]
+        # codeberg.org publish disabled (PUBLISH_CODEBERG=false in
+        # publish-images.yml): skip its fixture entries with a clear message
+        # instead of failing the pipeline on "manifest unknown" for tags that
+        # are no longer published there (issue #1428)
+        publish_codeberg = os.environ.get("PUBLISH_CODEBERG", "false") == "true"
         for name in sorted(fixture["images"]):
             entry = fixture["images"][name]
             repo = entry["repository"]
+            if repo.startswith("codeberg.org/") and not publish_codeberg:
+                print(f"skipping {name}: {repo} is not published "
+                      "(PUBLISH_CODEBERG=false); Docker Hub is the registry of record")
+                continue
             tag = f"{entry.get('tagPrefix', '')}sha-{sha12}"
             tagged = f"{repo}:{tag}"
             if tagged in tags:
