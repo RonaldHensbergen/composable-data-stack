@@ -803,6 +803,46 @@ class PublishImagesUpdateFixtureWorkflowTest(unittest.TestCase):
         )
         self.assertIn('if [ "$${PUBLISH_CODEBERG:-false}" = "true" ]; then', login_block)
 
+    def test_update_fixture_creates_pr_via_rest_api_not_the_fj_binary(self) -> None:
+        # Issue #1442 / pipeline #485: the fj release binary is dynamically
+        # linked against libssl.so.3, which the skopeo/stable UBI image does
+        # not provide — the step died with exit 127 at `fj pr create`. PR
+        # creation must go through the curl-based fj_post helper instead.
+        # ignore comment lines: they may mention `fj pr create` when explaining
+        # why the fj binary must not be invoked
+        code = "\n".join(
+            line
+            for line in "\n".join(self.commands).splitlines()
+            if not line.lstrip().startswith("#")
+        )
+        self.assertNotIn(
+            "fj pr create",
+            code,
+            "update-fixture must not invoke the fj binary (pipeline #485, issue #1442)",
+        )
+        pr_block = next(c for c in self.commands if "pulls?state=open" in c)
+        self.assertIn('fj_post "repos/$$FORGEJO_REPOSITORY/pulls"', pr_block)
+        self.assertIn("jq -n", pr_block)
+
+
+class VersionBumpWorkflowTest(unittest.TestCase):
+    """Guard for issue #1442: .woodpecker/version-bump.yml must create its PR
+    via the curl-based fj_post helper, not the fj binary (which needs
+    libssl.so.3 that a step image may not provide — pipeline #485)."""
+
+    def test_pr_creation_uses_rest_api_not_the_fj_binary(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        pipeline = (
+            repo_root / ".woodpecker" / "version-bump.yml"
+        ).read_text(encoding="utf-8")
+        code = "\n".join(
+            line
+            for line in pipeline.splitlines()
+            if not line.lstrip().startswith("#")
+        )
+        self.assertNotIn("fj pr create", code)
+        self.assertIn('fj_post "repos/$$FORGEJO_REPOSITORY/pulls"', pipeline)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,7 +5,8 @@
 # plus manual: calculate the next semantic version from first-parent
 # Conventional Commits since the last v* tag (git-auto-semver semantics), bump
 # pyproject.toml, date the CHANGELOG [Unreleased] section via
-# scripts/bump_changelog.py, push a branch and open a PR with fj. Cutting the
+# scripts/bump_changelog.py, push a branch and open a PR via the REST API
+# (fj_post). Cutting the
 # vX.Y.Z tag (which triggers release/pypi) remains a maintainer action.
 
 when:
@@ -126,7 +127,11 @@ steps:
         if [ -n "$$existing" ]; then
           echo "PR #$$existing for $$branch already exists; branch was force-updated."
         else
-          fj pr create "$$title" \
-            -r "$$FORGEJO_REPOSITORY" --head "$$branch" --base main --body "$$body"
+          # fj_post (curl-based, .forgejo/lib/api.sh), not the fj binary: the
+          # fj release binary needs libssl.so.3, which a step image may not
+          # provide (pipeline #485 died that way in update-fixture; issue #1442)
+          fj_post "repos/$$FORGEJO_REPOSITORY/pulls" \
+            "$$(jq -n --arg t "$$title" --arg h "$$branch" --arg b main --arg d "$$body" \
+              '{title: $$t, head: $$h, base: $$b, body: $$d}')"
         fi
         SH

@@ -24,7 +24,7 @@ Codeberg offers:
 | `roadmap-freshness.yml` | `.woodpecker/roadmap-freshness.yml` | Woodpecker cron `roadmap-freshness-biweekly` + manual | script reads the Forgejo REST API when `FORGEJO_API_URL` is set |
 | `issue-project-order.yml` | `.woodpecker/issue-project-order.yml` | Woodpecker cron `issue-project-order-sweep` + manual | Projects v2 → label-backed (see below) |
 | `release-tag-reminder.yml` | `.woodpecker/release-tag-reminder.yml` | Woodpecker (push to main, `v*` tags, cron `release-tag-reminder-daily`, manual) | release-event poll only on tag events |
-| `version-bump.yml` | `.woodpecker/version-bump.yml` | Woodpecker cron `version-bump-weekly` + manual | git-auto-semver → inline semver calc; create-pull-request → git push + `fj pr create` |
+| `version-bump.yml` | `.woodpecker/version-bump.yml` | Woodpecker cron `version-bump-weekly` + manual | git-auto-semver → inline semver calc; create-pull-request → git push + `fj_post` REST call (not the fj binary — it needs libssl.so.3, issue #1442) |
 | `biweekly-issue-audit.yml` | `.forgejo/paused-workflows/` | **paused** | uses `actions/ai-inference` (GitHub Models) — no Codeberg equivalent yet |
 | `practices-audit.yml` | `.forgejo/paused-workflows/` | **paused** | same reason |
 

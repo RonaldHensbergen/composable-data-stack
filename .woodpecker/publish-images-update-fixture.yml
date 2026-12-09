@@ -1,7 +1,8 @@
 # Refresh tests/fixtures/signed-images.json after a successful publish and
 # open a PR — migrated from the `update-fixture` job of
 # .github/workflows/publish-images.yml (peter-evans/create-pull-request is
-# replaced by git push + `fj pr create`).
+# replaced by git push + a REST API call via `fj_post`, because the fj binary
+# needs libssl.so.3 which the step image lacks — pipeline #485, issue #1442).
 # Daemonless: digests are resolved with skopeo against the registry API.
 
 when:
@@ -57,7 +58,9 @@ steps:
       - command -v bash skopeo git jq curl python3
       - . .forgejo/lib/api.sh
       # UBI image: curl+jq for fj_api (api.sh), python3+git for the fixture
-      # rewrite / commit-push, openssl-libs for the fj binary's libssl.so.3
+      # rewrite / commit-push; openssl-libs for curl's TLS. The PR is created
+      # via the curl-based fj_post — never via the fj binary, which needs
+      # libssl.so.3 that this image does not provide (pipeline #485).
       - microdnf install -y curl jq python3 git openssl-libs >/dev/null
       - |
         set -euo pipefail
@@ -152,7 +155,15 @@ steps:
         if [ -n "$$existing" ]; then
           echo "PR #$${existing} already open for $${branch}."
         else
-          fj pr create "chore(images): refresh signed-images fixture" \
-            -r "$$FORGEJO_REPOSITORY" --head "$$branch" --base "${CI_REPO_DEFAULT_BRANCH}" \
-            --body "Automated digest refresh by the update-fixture step in .woodpecker/publish-images-update-fixture.yml after a successful publish."
+          # fj_post (curl-based, .forgejo/lib/api.sh), not the fj binary: the
+          # fj release binary is dynamically linked against libssl.so.3, which
+          # this skopeo/stable UBI image does not provide — pipeline #485 died
+          # with exit 127 at `fj pr create` (issue #1442)
+          fj_post "repos/$$FORGEJO_REPOSITORY/pulls" \
+            "$$(jq -n \
+              --arg t "chore(images): refresh signed-images fixture" \
+              --arg h "$$branch" \
+              --arg b "$${CI_REPO_DEFAULT_BRANCH}" \
+              --arg d "Automated digest refresh by the update-fixture step in .woodpecker/publish-images-update-fixture.yml after a successful publish." \
+              '{title: $$t, head: $$h, base: $$b, body: $$d}')"
         fi
