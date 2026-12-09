@@ -292,8 +292,8 @@ so the pipeline works on any agent. This is strictly opt-in:
     (`volumes:` at pipeline root is a schema warning that is silently
     stripped, and step-level `volumes:` needs the server-granted Volumes
     trust, which repo admins cannot set on ci.codeberg.org). All builds are
-    daemonless kaniko (`gcr.io/kaniko-project/executor` debug image pinned by
-    digest — `v1.24.0-debug` = `sha256:2562c4fe...`, since the mutable tag let
+    daemonless kaniko (`ghcr.io/osscontainertools/kaniko` debug image pinned by
+    digest — `v1.24.0-5-debug` = `sha256:b76b846e...`, since the mutable tag let
     shared agents run a mismatched executor whose libs leaked into the
     unpacked base image, #1425 — plus `scripts/ci/kaniko-build.sh`;
     buildah/rootless podman need

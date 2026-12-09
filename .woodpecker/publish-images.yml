@@ -67,9 +67,9 @@ steps:
   # workspace (shared with the next steps) and does not push yet, so the
   # trivy gate below still runs BEFORE anything is published.
   - name: build
-    # v1.24.0-debug pinned by digest (mutable tag caused a mixed rootfs on the
-    # shared agents, #1425)
-    image: gcr.io/kaniko-project/executor@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd
+    # pinned by digest since #1425 (mutable tag caused a mixed rootfs on
+    # the shared agents); repo moved to ghcr.io/osscontainertools/kaniko (#1409)
+    image: ghcr.io/osscontainertools/kaniko@sha256:b76b846e9c4ceb13b9f8aed9dc07b5ad6740ba9dbf89a209e89220fc8b8ec6b7
     environment:
       # Step-level environment (not a root `variables:` list): Woodpecker only
       # injects step `environment` entries into the step's runtime env, so the

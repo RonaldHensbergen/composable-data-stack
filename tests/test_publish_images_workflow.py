@@ -616,8 +616,9 @@ class PublishImagesWorkflowTest(unittest.TestCase):
         self.assertNotIn("labels", doc)
         self.assertNotIn("docker build", pipeline)
         self.assertNotIn("/var/run/docker.sock", pipeline)
-        # digest-pinned since #1425 (mutable tag caused a mixed rootfs)
-        self.assertIn("gcr.io/kaniko-project/executor@sha256:", pipeline)
+        # digest-pinned since #1425 (mutable tag caused a mixed rootfs);
+        # repo moved to ghcr.io/osscontainertools/kaniko (#1409)
+        self.assertIn("ghcr.io/osscontainertools/kaniko@sha256:", pipeline)
         self.assertNotIn("executor:v1.24.0-debug", pipeline)
         self.assertIn("timeout 1800s scripts/ci/kaniko-build.sh", pipeline)
         self.assertIn("--no-push --tar-path", pipeline)

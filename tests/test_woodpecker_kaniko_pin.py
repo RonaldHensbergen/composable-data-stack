@@ -1,17 +1,18 @@
 """The kaniko executor step image must be pinned by digest in every Woodpecker
-build pipeline: the mutable ``v1.24.0-debug`` tag let shared agents run a
-mismatched executor whose own (trixie-built) libs leaked into the unpacked
-bookworm base and broke ``apt-get upgrade`` with GLIBC_2.38/2.39 errors
-(issue #1425)."""
+build pipeline, from its new home ``ghcr.io/osscontainertools/kaniko``
+(issue #1409): the mutable tag let shared agents run a mismatched executor
+whose own (trixie-built) libs leaked into the unpacked bookworm base and
+broke ``apt-get upgrade`` with GLIBC_2.38/2.39 errors (issue #1425)."""
 
 import unittest
 from pathlib import Path
 
 import yaml
 
-# gcr.io/kaniko-project/executor:v1.24.0-debug, multi-arch index digest
+# ghcr.io/osscontainertools/kaniko:v1.24.0-5-debug (the ghcr.io equivalent of
+# the old gcr.io v1.24.0-debug tag), multi-arch index digest
 KANIKO_V1240_DEBUG_INDEX = (
-    "sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd"
+    "sha256:b76b846e9c4ceb13b9f8aed9dc07b5ad6740ba9dbf89a209e89220fc8b8ec6b7"
 )
 
 _BUILD_PIPELINES = [
@@ -37,7 +38,7 @@ class WoodpeckerKanikoPinTest(unittest.TestCase):
                     for step in doc.get("steps", [])
                     if isinstance(step, dict)
                 ]
-                kaniko_images = [i for i in images if "kaniko-project/executor" in i]
+                kaniko_images = [i for i in images if "osscontainertools/kaniko" in i]
                 self.assertEqual(
                     len(kaniko_images),
                     1,
@@ -45,14 +46,15 @@ class WoodpeckerKanikoPinTest(unittest.TestCase):
                 )
                 self.assertEqual(
                     kaniko_images[0],
-                    f"gcr.io/kaniko-project/executor@{KANIKO_V1240_DEBUG_INDEX}",
+                    f"ghcr.io/osscontainertools/kaniko@{KANIKO_V1240_DEBUG_INDEX}",
                 )
 
     def test_no_mutable_kaniko_tag_remains_in_woodpecker(self) -> None:
         for path in sorted(self.woodpecker.glob("*.yml")):
             with self.subTest(pipeline=path.name):
                 pipeline = path.read_text(encoding="utf-8")
-                self.assertNotIn("kaniko-project/executor:v", pipeline)
+                self.assertNotIn("osscontainertools/kaniko:v", pipeline)
+                self.assertNotIn("kaniko-project/executor", pipeline)
 
 
 if __name__ == "__main__":

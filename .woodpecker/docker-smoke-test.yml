@@ -47,9 +47,11 @@ matrix:
 
 steps:
   - name: build-images
-    # v1.24.0-debug pinned by digest (mutable tag caused a mixed rootfs on the
-    # shared agents, #1425)
-    image: gcr.io/kaniko-project/executor@sha256:2562c4fe551399514277ffff7dcca9a3b1628c4ea38cb017d7286dc6ea52f4cd
+    # v1.24.0-5-debug (ghcr equivalent of v1.24.0-debug) pinned by digest:
+    # the mutable tag let shared agents run a mismatched executor image,
+    # which mixed trixie-built libs into the unpacked bookworm base and
+    # broke apt-get upgrade (#1425); repo moved to ghcr.io/osscontainertools/kaniko (#1409)
+    image: ghcr.io/osscontainertools/kaniko@sha256:b76b846e9c4ceb13b9f8aed9dc07b5ad6740ba9dbf89a209e89220fc8b8ec6b7
     commands:
       - |
         set -eu
