@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "refreshRequired": false,
   "refreshInstructions": "Refreshed automatically by the update-fixture job in .github/workflows/publish-images.yml after each successful publish.",
-  "updated": "2026-12-09",
+  "updated": "2026-12-14",
   "source": "https://codeberg.org/composable-data-stack/composable-data-stack/blob/branch/main/.woodpecker/publish-images.yml",
   "trustRoot": {
     "registries": [
@@ -16,7 +16,7 @@
   "images": {
     "dockerhub-dagster": {
       "repository": "docker.io/ronaldsoeverein/dagster",
-      "digest": "sha256:7f043c4939cac966ea87564e51e2eafef036859c97456d93b2ceca5ff0f37654",
+      "digest": "sha256:f7f4a84da4f22bbe2464f35d679c3839a9b701d876b1797c8b6d7b03f697e6f6",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
@@ -24,42 +24,42 @@
     "dockerhub-dagster-hardened": {
       "repository": "docker.io/ronaldsoeverein/dagster",
       "tagPrefix": "hardened-",
-      "digest": "sha256:6bac42c1e9fe733e80bc0e4992fc45749f611d170eb673736b015dfe13c8859f",
+      "digest": "sha256:607242f3582cc6c7587dd7d942be49fe3fc74925fabba2f6882d1033cee2767c",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "dockerhub-superset": {
       "repository": "docker.io/ronaldsoeverein/superset",
-      "digest": "sha256:89bf33f72711861e91e1b9603adfab0c3d01864ba5129af4d1e6e7247ba42240",
+      "digest": "sha256:f77716d3905b7d4792c89a44a2e511ff26228c3196611db0367874de773a9332",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "dockerhub-dbt": {
       "repository": "docker.io/ronaldsoeverein/dbt",
-      "digest": "sha256:baabd2b12b20c97c7450224ab185bd161c315f6131fb18c9c20ac61bd0547feb",
+      "digest": "sha256:7f1464f8b777e1a46a44b09f69da92705b513ae3b71a03dcda2c35809376c45b",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "dockerhub-dlt": {
       "repository": "docker.io/ronaldsoeverein/dlt",
-      "digest": "sha256:817b13930ab09bf2a99e7ee292700169607f6f2aa85e11eba699e541b734c046",
+      "digest": "sha256:54f2ac3d76acb97a372ad29c73de8759610e149224b5fbf7cd523d5ee6c1e04d",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "dockerhub-restic": {
       "repository": "docker.io/ronaldsoeverein/restic",
-      "digest": "sha256:6abc2cb1fa6ac3c446f8014ddfc5ad185000817212030ddcf86b03d0ed99a26c",
+      "digest": "sha256:bad80073e8bda07421da220dbee516a049834201d419b9b42160533f57c5e7e8",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
     },
     "dockerhub-postgres": {
       "repository": "docker.io/ronaldsoeverein/postgres",
-      "digest": "sha256:b76f2d14bce1add079fb2a830bc08cca6fb31c3cd969d73eefad58be9e88329a",
+      "digest": "sha256:b6742adb05b544ee58e207cb81da9c621f50d9866548ab3bb499ef70516362d0",
       "signed": true,
       "provenanceAttested": true,
       "sbomAttested": true
