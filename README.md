@@ -1,5 +1,7 @@
 # 🚀 Composable Data Stack (CDS)
 
+**This repository is migrated to https://codeberg.org/composable-data-stack/composable-data-stack**
+
 > **The modern data stack has a composition problem. CDS is an open framework
 > for building data platforms that can evolve without being rebuilt.**
 
